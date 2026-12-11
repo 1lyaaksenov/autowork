@@ -1,0 +1,13 @@
+.env
+cookies.json
+cookies/
+.cookie_secret
+__pycache__/
+.venv/
+data/
+topics_*.txt
+debug_*
+pyrogram/
+*.enc
+not for git/
+.idea/

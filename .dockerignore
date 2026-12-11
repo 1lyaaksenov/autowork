@@ -1,0 +1,14 @@
+.env
+.git
+.venv
+__pycache__
+*.pyc
+data
+cookies.json
+cookies
+.cookie_secret
+topics_*.txt
+debug_*
+*.zip
+Dockerfile
+docker-compose.yml

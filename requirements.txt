@@ -1,0 +1,6 @@
+selenium
+python-dotenv
+aiogram>=3.7
+tzdata
+cryptography
+kurigram
