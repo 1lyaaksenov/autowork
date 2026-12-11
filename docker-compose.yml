@@ -1,0 +1,13 @@
+services:
+  bot:
+    build: .
+    restart: unless-stopped
+    init: true            # убирает «зомби»-процессы Chromium
+    shm_size: "1gb"       # Chromium нужно больше общей памяти, чем 64 МБ по умолчанию
+    env_file: .env
+    environment:
+      VNC: "${VNC:-0}"    # VNC=1 docker compose up - браузер виден на http://localhost:6080/vnc.html
+    volumes:
+      - ./data:/data      # здесь лежат cookies.json и результаты
+    ports:
+      - "127.0.0.1:6080:6080"   # только для этого компьютера
