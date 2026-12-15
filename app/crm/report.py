@@ -16,6 +16,10 @@ COUNT_PAIR_RE = re.compile(r"\(\s*(\d+)\s*/\s*(\d+)\s*\)")
 COUNT_SINGLE_RE = re.compile(r"\(\s*(\d+)\s*\)\s*$")
 # Префикс тьютора перед именем: «т Аксенов Илья», «Т. Аксенов Илья», «тАксенов Илья»
 TUTOR_PREFIX_RE = re.compile(r"^(?:[тТ]ьютор[\s:.-]+|[тТ]\.\s*|[тТ]\s+|[тТ]-(?=\S)|т(?=[А-ЯЁA-Z]))")
+# Префикс ассистента перед именем: «А. Тигилаури Елизавета», «а Тигилаури», «аТигилаури»
+ASSISTANT_PREFIX_RE = re.compile(
+    r"^(?:[аА]ссистент[\s:.-]+|[аАaA]\.\s*|[аАaA]\s+|[аАaA]-(?=\S)|а(?=[А-ЯЁA-Z]))"
+)
 
 POPOVER_REPORT_JS = """
 const [start, end] = arguments;
@@ -41,6 +45,7 @@ const parsed = [...document.querySelectorAll('.popover')]
         let topic = '';
         let location = '';
         let attendanceText = '';
+        let comment = '';
         for (const [key, val] of Object.entries(fields)) {
             const k = key.toLowerCase();
             if (!topic && (k.startsWith('тема') || k.startsWith('модуль')))
@@ -49,7 +54,33 @@ const parsed = [...document.querySelectorAll('.popover')]
                 location = clean(val).replace(/^Локация\\s+/i, '');
             if (!attendanceText && (k.startsWith('клиент') || k.startsWith('ученик') || k.startsWith('посещ')))
                 attendanceText = clean(val);
+            if (!comment && k.startsWith('комментар'))
+                comment = clean(val);
         }
+
+        const titleEl = p.querySelector('.popover-title');
+        const titleText = clean(titleEl ? titleEl.textContent : '').toLowerCase();
+        const participants = [...p.querySelectorAll('.popover-participants-container a')]
+            .map(a => {
+                const nameEl = a.querySelector('.customer-name');
+                if (!nameEl) return null;
+                return {
+                    name: clean(nameEl.textContent),
+                    present: !!a.querySelector('.ion-android-checkmark-circle'),
+                    absent: !!a.querySelector('.ion-ios-circle-outline') || !!a.closest('strike, s'),
+                };
+            })
+            .filter(Boolean);
+
+        const hasAttendanceMarks =
+            participants.some(u => u.present || u.absent) || titleText.includes('проведен');
+        const absentNames = hasAttendanceMarks
+            ? participants.filter(u => !u.present).map(u => u.name)
+            : [];
+        const presentCount = hasAttendanceMarks
+            ? participants.filter(u => u.present).length
+            : null;
+        const totalCount = hasAttendanceMarks ? participants.length : null;
 
         const hasUpdateBtn = !!p.querySelector('[data-url*="/lesson/update"]');
         return {
@@ -58,6 +89,11 @@ const parsed = [...document.querySelectorAll('.popover')]
             topic,
             location,
             attendanceText,
+            comment,
+            hasAttendanceMarks,
+            absentNames,
+            presentCount,
+            totalCount,
             hasUpdateBtn,
         };
     });
@@ -79,21 +115,26 @@ if (window.jQuery) {
 }
 """
 
-MODAL_ATTENDANCE_JS = """
+MODAL_DETAILS_JS = """
+const clean = s => s.replace(/\\s+/g, ' ').trim();
 const rows = [...document.querySelectorAll('.modal.in tr.details-item, .lesson-done-form tr.details-item')];
 if (!rows.length) return null;
 let present = 0;
 let total = 0;
+const absentNames = [];
 for (const tr of rows) {
     const attend = tr.querySelector('.details-attend');
+    const nameEl = tr.querySelector('.customer-name');
+    const name = nameEl ? clean(nameEl.textContent) : '';
     if (attend) {
         total += 1;
         if (attend.checked) present += 1;
-    } else if (tr.querySelector('.customer-name')) {
+        else if (name) absentNames.push(name);
+    } else if (nameEl) {
         total += 1;
     }
 }
-return total ? {present, total} : null;
+return total ? {present, total, absentNames} : null;
 """
 
 
@@ -114,6 +155,22 @@ def pick_tutor(teachers: list[str]) -> str:
     return ", ".join(cleaned_all) if cleaned_all else "не указан"
 
 
+def pick_assistant(teachers: list[str]) -> str:
+    """Выбирает педагога с префиксом «а» перед именем, убирает префикс и отчество."""
+    for raw in teachers:
+        cleaned = " ".join(raw.split())
+        if ASSISTANT_PREFIX_RE.match(cleaned):
+            name = ASSISTANT_PREFIX_RE.sub("", cleaned, count=1).strip()
+            if name:
+                return _without_patronymic(name)
+    non_tutors = [
+        _without_patronymic(t)
+        for t in teachers
+        if t.strip() and not TUTOR_PREFIX_RE.match(" ".join(t.split()))
+    ]
+    return ", ".join(non_tutors) if non_tutors else "не указан"
+
+
 def parse_attendance_from_text(text: str) -> str | None:
     match = COUNT_PAIR_RE.search(text or "")
     if match:
@@ -132,8 +189,8 @@ def close_calendar_popover(driver) -> None:
         pass
 
 
-def _read_attendance_from_modal(driver) -> str | None:
-    """Запасной способ: мгновенно открывает окно урока через JS, считает детей и закрывает."""
+def _read_details_from_modal(driver) -> dict | None:
+    """Запасной способ: открывает окно урока через JS, читает посещаемость и отсутствующих."""
     wait = WebDriverWait(driver, 10, poll_frequency=POLL)
     buttons = [
         b for b in driver.find_elements(By.CSS_SELECTOR, '.popover [data-url*="/lesson/update"]')
@@ -144,10 +201,9 @@ def _read_attendance_from_modal(driver) -> str | None:
     try:
         driver.execute_script("arguments[0].click();", buttons[0])
         wait.until(lambda d: d.find_elements(By.CSS_SELECTOR, ".modal.in tr.details-item, .lesson-done-form tr.details-item"))
-        counts = driver.execute_script(MODAL_ATTENDANCE_JS)
-        return f"{counts['present']} / {counts['total']}" if counts else None
+        return driver.execute_script(MODAL_DETAILS_JS)
     except Exception:
-        log.debug("Не удалось прочитать посещаемость из модального окна", exc_info=True)
+        log.debug("Не удалось прочитать детали посещаемости из модального окна", exc_info=True)
         return None
     finally:
         driver.execute_script(
@@ -163,7 +219,7 @@ def _read_attendance_from_modal(driver) -> str | None:
 
 
 def read_lesson_details(driver, lesson: dict) -> dict:
-    """Открывает окно занятия через JS-клик и извлекает педагога, тему, локацию и посещаемость."""
+    """Открывает окно занятия через JS-клик и извлекает данные для отчётов тьютора и ассистента."""
     close_calendar_popover(driver)
     start, end = (part.strip() for part in lesson["time"].split("-"))
     popover_wait = WebDriverWait(driver, 10, poll_frequency=POLL)
@@ -186,16 +242,33 @@ def read_lesson_details(driver, lesson: dict) -> dict:
         parse_attendance_from_text(lesson.get("group", ""))
         or parse_attendance_from_text(info.get("attendanceText", ""))
     )
-    if not attendance and info.get("hasUpdateBtn"):
-        attendance = _read_attendance_from_modal(driver)
+    if not attendance and info.get("hasAttendanceMarks") and info.get("totalCount"):
+        attendance = f"{info['presentCount']} / {info['totalCount']}"
+
+    raw_absent = list(info.get("absentNames") or [])
+    need_modal = (not attendance or not info.get("hasAttendanceMarks")) and info.get("hasUpdateBtn")
+    if need_modal:
+        modal_data = _read_details_from_modal(driver)
+        if modal_data:
+            if not attendance:
+                attendance = f"{modal_data['present']} / {modal_data['total']}"
+            if not info.get("hasAttendanceMarks"):
+                raw_absent = list(modal_data.get("absentNames") or [])
+
     if not attendance:
         single = COUNT_SINGLE_RE.search(lesson.get("group", ""))
         attendance = f"{single.group(1)} / {single.group(1)}" if single else "— / —"
 
+    absent_students = [_without_patronymic(name) for name in raw_absent if name.strip()]
+    teachers = info.get("teachers") or []
+
     close_calendar_popover(driver)
     return {
-        "teacher": pick_tutor(info.get("teachers") or []),
+        "teacher": pick_tutor(teachers),
+        "assistant": pick_assistant(teachers),
         "location": (lesson.get("place") or info.get("location") or "не указана").strip(),
         "module": (info.get("topic") or lesson.get("subject") or "не указан").strip(),
         "attendance": attendance,
+        "absent_students": absent_students,
+        "lesson_comment": (info.get("comment") or "").strip(),
     }

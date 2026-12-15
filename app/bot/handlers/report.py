@@ -1,4 +1,4 @@
-"""Генерация отчёта за прошлую неделю, проверка и отправка через Pyrogram."""
+"""Генерация отчёта за прошлую неделю (по роли: тьютор / ассистент), проверка и отправка через Pyrogram."""
 import logging
 from contextlib import suppress
 from datetime import timedelta
@@ -29,6 +29,7 @@ from app.services.pyrogram_service import (
     PyrogramService,
 )
 from app.services.report_service import fetch_previous_week_report_items
+from app.services.user_role_store import ROLE_ASSISTANT
 
 log = logging.getLogger(__name__)
 router = Router(name="report")
@@ -36,35 +37,137 @@ router = Router(name="report")
 BUSY_TEXT = "Сейчас идёт проведение урока. Закончите его или нажмите «Отмена»."
 
 
-async def _ask_good_news(message: Message, state: FSMContext) -> None:
+def _assistant_lesson_header(item: dict, idx: int, total: int) -> str:
+    absent = item.get("absent_students") or []
+    absent_line = (
+        f"Отсутствующие ({len(absent)}): {', '.join(absent)}"
+        if absent
+        else "Отсутствующие: 0"
+    )
+    lines = [
+        f"📋 Урок {idx + 1}/{total}",
+        f"Ассистент: {item['assistant']}",
+        f"Локация: {item['location']}",
+        f"Группа: {item['group']}",
+        absent_line,
+    ]
+    if item.get("lesson_comment"):
+        lines.append(f"💬 Комментарий в CRM: {item['lesson_comment']}")
+    return "\n".join(lines)
+
+
+async def _start_lesson(message: Message, state: FSMContext) -> None:
     data = await state.get_data()
     items = data["items"]
     idx = data["i"]
     if idx >= len(items):
         await _show_preview(message, state)
         return
+
+    role = data.get("role")
+    item = items[idx]
+    await state.update_data(absent_i=0, current_absent_reasons=[], current_news="-")
+
+    if role == ROLE_ASSISTANT:
+        absent = item.get("absent_students") or []
+        if absent:
+            await _ask_absent_reason(message, state, show_header=True)
+            return
+        await _ask_good_news(message, state, show_header=True)
+        return
+
+    await _ask_good_news(message, state, show_header=True)
+
+
+async def _ask_absent_reason(message: Message, state: FSMContext, show_header: bool = False) -> None:
+    data = await state.get_data()
+    items = data["items"]
+    idx = data["i"]
+    item = items[idx]
+    absent = item.get("absent_students") or []
+    absent_i = data.get("absent_i", 0)
+
+    if absent_i >= len(absent):
+        await _ask_good_news(message, state, show_header=False)
+        return
+
+    student_name = absent[absent_i]
+    await state.set_state(Report.absent_reason)
+
+    prompt = f"Причина отсутствия — {student_name} ({absent_i + 1}/{len(absent)}):"
+    if show_header:
+        text = f"{_assistant_lesson_header(item, idx, len(items))}\n\n{prompt}"
+    else:
+        text = prompt
+
+    await message.answer(
+        text,
+        reply_markup=kb.report_absent_step(allow_skip_lesson=(absent_i == 0)),
+    )
+
+
+async def _save_absent_reason_and_next(message: Message, state: FSMContext, reason: str) -> None:
+    data = await state.get_data()
+    item = data["items"][data["i"]]
+    absent = item.get("absent_students") or []
+    absent_i = data.get("absent_i", 0)
+
+    reasons = list(data.get("current_absent_reasons") or [])
+    if absent_i < len(absent):
+        reasons.append({"name": absent[absent_i], "reason": reason or "-"})
+
+    await state.update_data(
+        current_absent_reasons=reasons,
+        absent_i=absent_i + 1,
+    )
+    await _ask_absent_reason(message, state, show_header=False)
+
+
+async def _ask_good_news(message: Message, state: FSMContext, show_header: bool = True) -> None:
+    data = await state.get_data()
+    items = data["items"]
+    idx = data["i"]
+    if idx >= len(items):
+        await _show_preview(message, state)
+        return
+
+    role = data.get("role")
     item = items[idx]
     await state.set_state(Report.good_news)
-    await message.answer(
-        f"📋 Урок {idx + 1}/{len(items)}\n"
-        f"Педагог: {item['teacher']}\n"
-        f"Локация: {item['location']}\n"
-        f"Группа: {item['group']}\n"
-        f"Модуль: {item['module']}\n"
-        f"Дети: {item['attendance']}\n\n"
-        "Введите «Хорошие новости /победы»:",
-        reply_markup=kb.report_news_step(),
-    )
+
+    if role == ROLE_ASSISTANT:
+        prompt = "Введите «Хорошие новости/достижения»:"
+        text = (
+            f"{_assistant_lesson_header(item, idx, len(items))}\n\n{prompt}"
+            if show_header
+            else f"🌟 {item['group']} — {prompt}"
+        )
+    else:
+        text = (
+            f"📋 Урок {idx + 1}/{len(items)}\n"
+            f"Педагог: {item['teacher']}\n"
+            f"Локация: {item['location']}\n"
+            f"Группа: {item['group']}\n"
+            f"Модуль: {item['module']}\n"
+            f"Дети: {item['attendance']}\n\n"
+            "Введите «Хорошие новости /победы»:"
+        )
+
+    await message.answer(text, reply_markup=kb.report_news_step())
 
 
 async def _ask_comment(message: Message, state: FSMContext) -> None:
     data = await state.get_data()
     item = data["items"][data["i"]]
+    role = data.get("role")
     await state.set_state(Report.comment)
-    await message.answer(
-        f"💬 Введите «Комментарии» для {item['group']} ({item['module']}):",
-        reply_markup=kb.report_comment_step(),
-    )
+
+    if role == ROLE_ASSISTANT:
+        text = f"⚠️ Введите «Проблемы в группе (у конкретных резидентов или в целом)» для {item['group']}:"
+    else:
+        text = f"💬 Введите «Комментарии» для {item['group']} ({item['module']}):"
+
+    await message.answer(text, reply_markup=kb.report_comment_step())
 
 
 async def _save_entry_and_next(message: Message, state: FSMContext, comment: str) -> None:
@@ -72,20 +175,29 @@ async def _save_entry_and_next(message: Message, state: FSMContext, comment: str
     item = dict(data["items"][data["i"]])
     item["good_news"] = data.get("current_news", "-")
     item["comment"] = comment or "-"
+    item["problems"] = comment or "-"
+    item["absent_reasons"] = list(data.get("current_absent_reasons") or [])
     entries = [*data["entries"], item]
-    await state.update_data(entries=entries, i=data["i"] + 1, current_news="-")
-    await _ask_good_news(message, state)
+    await state.update_data(
+        entries=entries,
+        i=data["i"] + 1,
+        absent_i=0,
+        current_absent_reasons=[],
+        current_news="-",
+    )
+    await _start_lesson(message, state)
 
 
 async def _show_preview(message: Message, state: FSMContext, report_text: str | None = None) -> None:
     data = await state.get_data()
+    role = data.get("role")
     if report_text is None:
         entries = data.get("entries") or []
         if not entries:
             await state.clear()
-            await message.answer("Ни один урок не добавлен в отчёт.", reply_markup=kb.main_menu())
+            await message.answer("Ни один урок не добавлен в отчёт.", reply_markup=kb.main_menu(role))
             return
-        report_text = format_report(entries)
+        report_text = format_report(entries, role=role)
 
     await state.update_data(report_text=report_text)
     await state.set_state(Report.confirm)
@@ -102,13 +214,14 @@ async def _show_preview(message: Message, state: FSMContext, report_text: str | 
     )
 
 
-async def _try_send(message: Message, state: FSMContext, user_id: int,
+async def _try_send(message: Message, state: FSMContext, user_id: int, user_role: str | None,
                     pyrogram: PyrogramService) -> None:
     data = await state.get_data()
+    role = data.get("role") or user_role
     report_text = data.get("report_text", "")
     if not report_text:
         await state.clear()
-        await message.answer("Текст отчёта пуст.", reply_markup=kb.main_menu())
+        await message.answer("Текст отчёта пуст.", reply_markup=kb.main_menu(role))
         return
 
     status_msg = await message.answer("⏳ Отправляю отчёт через Pyrogram...")
@@ -118,7 +231,7 @@ async def _try_send(message: Message, state: FSMContext, user_id: int,
         await state.clear()
         await status_msg.edit_text(
             "Pyrogram не настроен: заполните PYROGRAM_API_ID, PYROGRAM_API_HASH и REPORT_CHAT_ID в .env.",
-            reply_markup=kb.main_menu(),
+            reply_markup=kb.main_menu(role),
         )
     except PyrogramAuthRequired:
         await state.set_state(Report.tg_phone)
@@ -135,12 +248,12 @@ async def _try_send(message: Message, state: FSMContext, user_id: int,
         )
     else:
         await state.clear()
-        await status_msg.edit_text("✅ Отчёт отправлен!", reply_markup=kb.main_menu())
+        await status_msg.edit_text("✅ Отчёт отправлен!", reply_markup=kb.main_menu(role))
 
 
 # --- запуск сбора за прошлую неделю -----------------------------------------
 @router.callback_query(Menu.filter(F.action == "report"))
-async def start_report(callback: CallbackQuery, state: FSMContext, user_id: int,
+async def start_report(callback: CallbackQuery, state: FSMContext, user_id: int, user_role: str | None,
                        worker: BrowserWorker, browser: CrmBrowser, lessons: LessonService):
     if lessons.is_open(user_id):
         await callback.answer(BUSY_TEXT, show_alert=True)
@@ -154,11 +267,11 @@ async def start_report(callback: CallbackQuery, state: FSMContext, user_id: int,
         await show(callback, LOGIN_REQUIRED_TEXT, kb.auth_menu())
         return
     except SessionExpired:
-        await show(callback, SESSION_EXPIRED_TEXT, kb.main_menu())
+        await show(callback, SESSION_EXPIRED_TEXT, kb.main_menu(user_role))
         return
     except Exception:
         log.exception("Не удалось собрать уроки для отчёта (user=%d)", user_id)
-        await show(callback, ERROR_TEXT, kb.main_menu())
+        await show(callback, ERROR_TEXT, kb.main_menu(user_role))
         return
 
     prev_sunday = prev_monday + timedelta(days=6)
@@ -166,21 +279,46 @@ async def start_report(callback: CallbackQuery, state: FSMContext, user_id: int,
         await show(
             callback,
             f"За прошлую неделю ({prev_monday:%d.%m} – {prev_sunday:%d.%m}) обычных уроков не найдено.",
-            kb.main_menu(),
+            kb.main_menu(user_role),
         )
         return
 
-    await state.update_data(items=items, entries=[], i=0, current_news="-", report_text="")
-    await show(
-        callback,
-        f"Найдено уроков за {prev_monday:%d.%m} – {prev_sunday:%d.%m}: {len(items)}.\n"
-        "Заполним хорошие новости и комментарии по каждому уроку.",
-        None,
+    await state.update_data(
+        role=user_role,
+        items=items,
+        entries=[],
+        i=0,
+        absent_i=0,
+        current_absent_reasons=[],
+        current_news="-",
+        report_text="",
     )
-    await _ask_good_news(callback.message, state)
+    intro = (
+        f"Найдено уроков за {prev_monday:%d.%m} – {prev_sunday:%d.%m}: {len(items)}.\n"
+        + (
+            "Заполним причины отсутствия, хорошие новости/достижения и проблемы по каждому уроку."
+            if user_role == ROLE_ASSISTANT
+            else "Заполним хорошие новости и комментарии по каждому уроку."
+        )
+    )
+    await show(callback, intro, None)
+    await _start_lesson(callback.message, state)
 
 
-# --- заполнение хороших новостей и комментариев -----------------------------
+# --- причины отсутствия (ассистент) -----------------------------------------
+@router.message(Report.absent_reason, F.text)
+async def got_absent_reason(message: Message, state: FSMContext):
+    await _save_absent_reason_and_next(message, state, message.text.strip())
+
+
+@router.callback_query(Report.absent_reason, ReportStep.filter(F.action == "skip"))
+async def skip_absent_reason(callback: CallbackQuery, state: FSMContext):
+    await callback.answer()
+    await strip_keyboard(callback)
+    await _save_absent_reason_and_next(callback.message, state, "-")
+
+
+# --- заполнение хороших новостей и комментариев / проблем -------------------
 @router.message(Report.good_news, F.text)
 async def got_good_news(message: Message, state: FSMContext):
     await state.update_data(current_news=message.text.strip() or "-")
@@ -195,13 +333,19 @@ async def skip_good_news(callback: CallbackQuery, state: FSMContext):
     await _ask_comment(callback.message, state)
 
 
+@router.callback_query(Report.absent_reason, ReportStep.filter(F.action == "skip_lesson"))
 @router.callback_query(Report.good_news, ReportStep.filter(F.action == "skip_lesson"))
 async def skip_lesson(callback: CallbackQuery, state: FSMContext):
     await callback.answer()
     await strip_keyboard(callback)
     data = await state.get_data()
-    await state.update_data(i=data["i"] + 1, current_news="-")
-    await _ask_good_news(callback.message, state)
+    await state.update_data(
+        i=data["i"] + 1,
+        absent_i=0,
+        current_absent_reasons=[],
+        current_news="-",
+    )
+    await _start_lesson(callback.message, state)
 
 
 @router.message(Report.comment, F.text)
@@ -218,11 +362,11 @@ async def skip_comment(callback: CallbackQuery, state: FSMContext):
 
 # --- подтверждение, ручное редактирование и отправка ------------------------
 @router.callback_query(Report.confirm, ReportStep.filter(F.action == "send"))
-async def confirm_send(callback: CallbackQuery, state: FSMContext, user_id: int,
+async def confirm_send(callback: CallbackQuery, state: FSMContext, user_id: int, user_role: str | None,
                        pyrogram: PyrogramService):
     await callback.answer()
     await strip_keyboard(callback)
-    await _try_send(callback.message, state, user_id, pyrogram)
+    await _try_send(callback.message, state, user_id, user_role, pyrogram)
 
 
 @router.callback_query(Report.confirm, ReportStep.filter(F.action == "edit_text"))
@@ -258,8 +402,15 @@ async def got_edited_report(message: Message, state: FSMContext):
 async def restart_report(callback: CallbackQuery, state: FSMContext):
     await callback.answer()
     await strip_keyboard(callback)
-    await state.update_data(entries=[], i=0, current_news="-", report_text="")
-    await _ask_good_news(callback.message, state)
+    await state.update_data(
+        entries=[],
+        i=0,
+        absent_i=0,
+        current_absent_reasons=[],
+        current_news="-",
+        report_text="",
+    )
+    await _start_lesson(callback.message, state)
 
 
 # --- авторизация Pyrogram при первой отправке -------------------------------
@@ -292,7 +443,7 @@ async def got_tg_phone(message: Message, state: FSMContext, user_id: int,
 
 
 @router.message(Report.tg_code, F.text)
-async def got_tg_code(message: Message, state: FSMContext, user_id: int,
+async def got_tg_code(message: Message, state: FSMContext, user_id: int, user_role: str | None,
                       pyrogram: PyrogramService):
     code = message.text.strip()
     with suppress(Exception):
@@ -320,11 +471,11 @@ async def got_tg_code(message: Message, state: FSMContext, user_id: int,
         )
         return
 
-    await _try_send(message, state, user_id, pyrogram)
+    await _try_send(message, state, user_id, user_role, pyrogram)
 
 
 @router.message(Report.tg_password, F.text)
-async def got_tg_password(message: Message, state: FSMContext, user_id: int,
+async def got_tg_password(message: Message, state: FSMContext, user_id: int, user_role: str | None,
                           pyrogram: PyrogramService):
     password = message.text.strip()
     with suppress(Exception):
@@ -344,18 +495,18 @@ async def got_tg_password(message: Message, state: FSMContext, user_id: int,
         )
         return
 
-    await _try_send(message, state, user_id, pyrogram)
+    await _try_send(message, state, user_id, user_role, pyrogram)
 
 
 # --- отмена -----------------------------------------------------------------
 @router.callback_query(ReportStep.filter(F.action == "cancel"))
-async def cancel_report(callback: CallbackQuery, state: FSMContext, user_id: int,
+async def cancel_report(callback: CallbackQuery, state: FSMContext, user_id: int, user_role: str | None,
                         pyrogram: PyrogramService):
     await callback.answer()
     await strip_keyboard(callback)
     await state.clear()
     await pyrogram.cancel_login(user_id)
-    await callback.message.answer("Генерация отчёта отменена.", reply_markup=kb.main_menu())
+    await callback.message.answer("Генерация отчёта отменена.", reply_markup=kb.main_menu(user_role))
 
 
 @router.callback_query(ReportStep.filter())

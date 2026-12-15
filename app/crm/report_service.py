@@ -13,7 +13,7 @@ log = logging.getLogger(__name__)
 def fetch_previous_week_report_items(browser: CrmBrowser, user_id: int) -> tuple[date, list[dict]]:
     """Переходит на прошлую неделю и по одному собирает данные по всем урокам (кроме отработок)."""
     prev_monday = monday_of(today()) - timedelta(weeks=1)
-    driver, lessons = browser.open_calendar(user_id)
+    driver, lessons = browser.open_calendar(user_id, reuse_current=True)
     lessons = go_to_week(driver, lessons, prev_monday)
 
     regular = sorted(
@@ -32,17 +32,23 @@ def fetch_previous_week_report_items(browser: CrmBrowser, user_id: int) -> tuple
             log.exception("Не удалось прочитать окно урока %s %s", lesson["date"], lesson["time"])
             details = {
                 "teacher": "не удалось получить",
+                "assistant": "не удалось получить",
                 "location": lesson.get("place") or "не указана",
                 "module": lesson.get("subject") or "не указан",
                 "attendance": "— / —",
+                "absent_students": [],
+                "lesson_comment": "",
             }
         items.append({
             "date": lesson["date"],
             "time": lesson["time"],
             "group": group_label,
             "teacher": details["teacher"],
+            "assistant": details["assistant"],
             "location": details["location"],
             "module": details["module"],
             "attendance": details["attendance"],
+            "absent_students": details["absent_students"],
+            "lesson_comment": details["lesson_comment"],
         })
     return prev_monday, items

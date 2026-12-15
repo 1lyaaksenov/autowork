@@ -11,6 +11,14 @@ from aiogram import F, Router
 from aiogram.fsm.context import FSMContext
 from aiogram.types import CallbackQuery, Message
 
+from app.bot.callbacks import Menu, Pick, SchedulePreset, Step
+from app.services.announce_service import (
+    format_lesson_title,
+    format_run_at,
+    parse_schedule_time,
+    resolve_preset,
+)
+from app.services.announce_store import AnnounceStore
 from app.bot import keyboards as kb
 from app.bot.callbacks import Menu, Pick, Step
 from app.bot.helpers import (
@@ -27,6 +35,7 @@ from app.crm.auth import LoginRequired
 from app.crm.browser import SessionExpired
 from app.services.browser_worker import BrowserWorker
 from app.services.lesson_service import LessonService
+from app.services.user_role_store import get_user_role
 
 log = logging.getLogger(__name__)
 router = Router(name="lesson_done")
@@ -41,7 +50,7 @@ async def abort(message: Message, state: FSMContext, user_id: int, worker, lesso
     await state.clear()
     with suppress(Exception):
         await worker.run(lessons.close, user_id)
-    await message.answer(text, reply_markup=keyboard or kb.main_menu())
+    await message.answer(text, reply_markup=keyboard or kb.main_menu(get_user_role(user_id)))
 
 
 async def call(message: Message, state: FSMContext, user_id: int, worker, lessons, func, *args):
@@ -68,6 +77,23 @@ async def current_student(state: FSMContext) -> dict:
 async def add_log(state: FSMContext, line: str) -> None:
     data = await state.get_data()
     await state.update_data(log=[*data["log"], line])
+
+# Добавить хелпер рядом с add_log:
+async def save_student_action(state: FSMContext, action: dict) -> None:
+    data = await state.get_data()
+    actions = [a for a in data.get("student_actions", []) if str(a["id"]) != str(action["id"])]
+    actions.append(action)
+    await state.update_data(student_actions=actions)
+
+
+async def update_student_note_action(state: FSMContext, student_id: str, note: str) -> None:
+    data = await state.get_data()
+    actions = [dict(a) for a in data.get("student_actions", [])]
+    for a in actions:
+        if str(a["id"]) == str(student_id):
+            a["note"] = note
+            break
+    await state.update_data(student_actions=actions)
 
 
 async def ask_student(message: Message, state: FSMContext) -> None:
@@ -166,7 +192,15 @@ async def pick_lesson(callback: CallbackQuery, callback_data: Pick, state: FSMCo
         for r in info["rows"]
         if r["writeoff"]
     ]
-    await state.update_data(students=students, i=0, log=[], topic="", homework="")
+    await state.update_data(
+        lesson=info["lesson"],
+        students=students,
+        student_actions=[],
+        i=0,
+        log=[],
+        topic="",
+        homework="",
+    )
     await message.answer(form_summary(info))
     await ask_homework(message, state)  # порядок: анонс, тема, ученики
 
@@ -194,6 +228,14 @@ async def bonus_text(message: Message, state: FSMContext, user_id: int,
     student = await current_student(state)
     ok, _ = await call(message, state, user_id, worker, lessons, lessons.student_present, student["id"], text)
     if ok:
+        await save_student_action(state, {
+            "id": str(student["id"]),
+            "name": student["name"],
+            "present": True,
+            "bonus": text,
+            "excused": None,
+            "note": None,
+        })
         await add_log(state, f"{student['name']}: бонус {text}")
         await ask_note(message, state)
 
@@ -206,6 +248,14 @@ async def bonus_skip(callback: CallbackQuery, state: FSMContext, user_id: int,
     student = await current_student(state)
     ok, _ = await call(callback.message, state, user_id, worker, lessons, lessons.student_present, student["id"])
     if ok:
+        await save_student_action(state, {
+            "id": str(student["id"]),
+            "name": student["name"],
+            "present": True,
+            "bonus": None,
+            "excused": None,
+            "note": None,
+        })
         await add_log(state, f"{student['name']}: был, бонус не менялся")
         await ask_note(callback.message, state)
 
@@ -230,6 +280,14 @@ async def reason(callback: CallbackQuery, callback_data: Step, state: FSMContext
         lessons.student_reason, student["id"], excused,
     )
     if ok:
+        await save_student_action(state, {
+            "id": str(student["id"]),
+            "name": student["name"],
+            "present": False,
+            "bonus": None,
+            "excused": excused,
+            "note": None,
+        })
         kind = "уважительная" if excused else "неуважительная"
         await add_log(state, f"{student['name']}: отсутствует ({kind} причина)")
         await next_student(callback.message, state)
@@ -244,6 +302,7 @@ async def note_text(message: Message, state: FSMContext, user_id: int,
         lessons.student_note, student["id"], message.text.strip(),
     )
     if ok:
+        await update_student_note_action(state, str(student["id"]), message.text.strip())
         await add_log(state, f"{student['name']}: примечание добавлено")
         await next_student(message, state)
 
@@ -301,9 +360,100 @@ async def save(callback: CallbackQuery, state: FSMContext, user_id: int,
     if ok:
         await callback.message.answer(
             "Нажал «Сохранить». Проверьте результат в браузере, затем завершите.",
-            reply_markup=kb.review_step(allow_save=False),
+            reply_markup=kb.review_step(allow_save=False, allow_schedule=False),
         )
 
+async def _schedule_lesson_done(
+    message: Message,
+    state: FSMContext,
+    user_id: int,
+    worker: BrowserWorker,
+    lessons: LessonService,
+    announce_store: AnnounceStore,
+    run_at,
+) -> None:
+    data = await state.get_data()
+    lesson = data["lesson"]
+    title = format_lesson_title(lesson)
+    payload = {
+        "homework": data.get("homework", ""),
+        "topic": data.get("topic", ""),
+        "students": data.get("student_actions", []),
+    }
+    task = announce_store.create(
+        user_id=user_id,
+        source="lesson_done",
+        run_at=run_at,
+        lesson=lesson,
+        lesson_title=title,
+        payload=payload,
+    )
+    await state.clear()
+    with suppress(Exception):
+        await worker.run(lessons.close, user_id)
+
+    note = "" if get_settings().allow_save else "\n⚠️ В .env стоит ALLOW_SAVE=0 (тестовый режим без сохранения)."
+    await message.answer(
+        f"✅ Отправка урока и анонса запланирована (#{task.id})!\n"
+        f"🕒 Когда: {format_run_at(task.run_at)}\n"
+        f"📚 Урок: {task.lesson_title}\n"
+        f"Текущая форма закрыта — в назначенное время бот сам заполнит и отправит её.{note}",
+        reply_markup=kb.after_schedule_menu(),
+    )
+
+@router.callback_query(LessonDone.review, Step.filter(F.action == "schedule"))
+async def ask_lesson_schedule_time(callback: CallbackQuery, state: FSMContext):
+    await callback.answer()
+    await strip_keyboard(callback)
+    await state.set_state(LessonDone.schedule_time)
+    await callback.message.answer(
+        "🕒 Когда отправить заполненную форму урока и анонс?\n"
+        "Выберите кнопку или введите вручную (например: 18:30, завтра 10:00, 19.12 15:00, +30м):",
+        reply_markup=kb.schedule_time_menu(cancel_for_announce=False, include_back_review=True),
+    )
+
+
+@router.callback_query(LessonDone.schedule_time, Step.filter(F.action == "back_review"))
+async def back_to_lesson_review(callback: CallbackQuery, state: FSMContext):
+    await callback.answer()
+    await strip_keyboard(callback)
+    await show_review(callback.message, state)
+
+
+@router.callback_query(LessonDone.schedule_time, SchedulePreset.filter())
+async def picked_lesson_schedule_preset(
+    callback: CallbackQuery,
+    callback_data: SchedulePreset,
+    state: FSMContext,
+    user_id: int,
+    worker: BrowserWorker,
+    lessons: LessonService,
+    announce_store: AnnounceStore,
+):
+    await callback.answer()
+    await strip_keyboard(callback)
+    run_at = resolve_preset(callback_data.preset)
+    await _schedule_lesson_done(callback.message, state, user_id, worker, lessons, announce_store, run_at)
+
+
+@router.message(LessonDone.schedule_time, F.text)
+async def entered_lesson_schedule_time(
+    message: Message,
+    state: FSMContext,
+    user_id: int,
+    worker: BrowserWorker,
+    lessons: LessonService,
+    announce_store: AnnounceStore,
+):
+    try:
+        run_at = parse_schedule_time(message.text)
+    except ValueError as err:
+        await message.answer(
+            f"❌ {err}\nВведите время ещё раз или выберите кнопку:",
+            reply_markup=kb.schedule_time_menu(cancel_for_announce=False, include_back_review=True),
+        )
+        return
+    await _schedule_lesson_done(message, state, user_id, worker, lessons, announce_store, run_at)
 
 @router.callback_query(Step.filter(F.action.in_({"cancel", "finish"})))
 async def finish(callback: CallbackQuery, callback_data: Step, state: FSMContext,

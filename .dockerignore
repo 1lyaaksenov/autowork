@@ -1,14 +1,19 @@
 .env
 .git
+.idea
 .venv
 __pycache__
 *.pyc
 data
 cookies.json
 cookies
+pyrogram
 .cookie_secret
+user_roles.json
+scheduled_announcements.db*
 topics_*.txt
 debug_*
+app/not for git
 *.zip
 Dockerfile
 docker-compose.yml

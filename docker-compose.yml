@@ -2,12 +2,22 @@ services:
   bot:
     build: .
     restart: unless-stopped
-    init: true            # убирает «зомби»-процессы Chromium
-    shm_size: "1gb"       # Chromium нужно больше общей памяти, чем 64 МБ по умолчанию
+    init: true                 # убирает «зомби»-процессы Chromium
+    shm_size: "1gb"          # достаточно для 2-3 сессий Chromium на сервере без swap
+    stop_grace_period: 30s     # время на корректное закрытие Chrome, Pyrogram и SQLite
     env_file: .env
     environment:
-      VNC: "${VNC:-0}"    # VNC=1 docker compose up - браузер виден на http://localhost:6080/vnc.html
+      VNC: "${VNC:-0}"         # VNC=1 docker compose up - браузер на http://127.0.0.1:6080/vnc.html
     volumes:
-      - ./data:/data      # здесь лежат cookies.json и результаты
+      - ./data:/data           # куки, pyrogram-сессии, user_roles.json, scheduled_announcements.db
     ports:
-      - "127.0.0.1:6080:6080"   # только для этого компьютера
+      - "127.0.0.1:6080:6080"  # доступно только локально / через SSH-туннель
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+    # Раскомментируй ниже ТОЛЬКО если на самом Ubuntu-сервере крутится локальный прокси
+    # и в .env задан PYROGRAM_PROXY=http://host.docker.internal:...
+    # extra_hosts:
+    #   - "host.docker.internal:host-gateway"

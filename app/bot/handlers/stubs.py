@@ -9,10 +9,13 @@ router = Router(name="stubs")
 
 
 @router.callback_query(Menu.filter(F.action == "announce"))
-async def in_development(callback: CallbackQuery):
+async def in_development(callback: CallbackQuery, user_role: str | None):
+    if user_role == "assistant":
+        await callback.answer("Эта функция доступна только тьюторам", show_alert=True)
+        return
     await callback.answer("Эта функция пока в разработке", show_alert=True)
 
 
 @router.message()
-async def fallback_message(message: Message):
-    await message.answer("Выберите действие в меню:", reply_markup=main_menu())
+async def fallback_message(message: Message, user_role: str | None):
+    await message.answer("Выберите действие в меню:", reply_markup=main_menu(user_role))

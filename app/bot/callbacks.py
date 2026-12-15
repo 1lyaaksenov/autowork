@@ -3,7 +3,11 @@ from aiogram.filters.callback_data import CallbackData
 
 
 class Menu(CallbackData, prefix="menu"):
-    action: str  # menu, next_lesson, week, done, report, announce, login, logout
+    action: str  # menu, next_lesson, week, done, report, announce, role, login, logout
+
+
+class Role(CallbackData, prefix="role"):
+    value: str  # tutor, assistant
 
 
 class Week(CallbackData, prefix="week"):
@@ -15,7 +19,7 @@ class Pick(CallbackData, prefix="pick"):
 
 
 class Step(CallbackData, prefix="step"):
-    # absent, skip, excused, unexcused, cancel, save, finish
+    # absent, skip, excused, unexcused, cancel, save, schedule, back_review, finish
     action: str
 
 
@@ -24,3 +28,23 @@ class ReportStep(CallbackData, prefix="rep"):
     action: str
 
 
+class AnnounceStep(CallbackData, prefix="ann"):
+    # new, list, back_list, skip_topic, send_now, schedule, cancel
+    action: str
+
+
+class AnnounceWeek(CallbackData, prefix="annw"):
+    monday: str = ""
+
+
+class AnnouncePick(CallbackData, prefix="annp"):
+    index: int
+
+
+class AnnounceTask(CallbackData, prefix="annt"):
+    task_id: int
+    action: str = "view"  # view, reschedule, cancel
+
+
+class SchedulePreset(CallbackData, prefix="schp"):
+    preset: str  # +15m, +1h, today18, tomorrow10

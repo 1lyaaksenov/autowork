@@ -63,7 +63,7 @@ async def got_email(message: Message, state: FSMContext):
 
 
 @router.message(Auth.password, F.text)
-async def got_password(message: Message, state: FSMContext, user_id: int,
+async def got_password(message: Message, state: FSMContext, user_id: int, user_role: str | None,
                        worker: BrowserWorker, browser: CrmBrowser):
     password = message.text.strip()
     with suppress(Exception):
@@ -89,10 +89,17 @@ async def got_password(message: Message, state: FSMContext, user_id: int,
     ttl = get_settings().session_ttl_minutes
     if result.status == "ok":
         await state.clear()
-        await status_msg.edit_text(
-            f"✅ Вход выполнен! Сессия сохранена в зашифрованном виде и остаётся открытой {ttl} мин после последней команды.",
-            reply_markup=kb.main_menu(),
-        )
+        if user_role is None:
+            await status_msg.edit_text(
+                f"✅ Вход выполнен! Сессия сохранена в зашифрованном виде и остаётся открытой {ttl} мин после последней команды.\n\n"
+                "Кто вы? Выберите свою роль:",
+                reply_markup=kb.role_menu(),
+            )
+        else:
+            await status_msg.edit_text(
+                f"✅ Вход выполнен! Сессия сохранена в зашифрованном виде и остаётся открытой {ttl} мин после последней команды.",
+                reply_markup=kb.main_menu(user_role),
+            )
     elif result.status == "need_2fa":
         await state.set_state(Auth.code)
         await status_msg.edit_text(
@@ -108,7 +115,7 @@ async def got_password(message: Message, state: FSMContext, user_id: int,
 
 
 @router.message(Auth.code, F.text)
-async def got_code(message: Message, state: FSMContext, user_id: int,
+async def got_code(message: Message, state: FSMContext, user_id: int, user_role: str | None,
                    worker: BrowserWorker, browser: CrmBrowser):
     code = message.text.strip()
     if not code:
@@ -127,10 +134,17 @@ async def got_code(message: Message, state: FSMContext, user_id: int,
     ttl = get_settings().session_ttl_minutes
     if result.status == "ok":
         await state.clear()
-        await status_msg.edit_text(
-            f"✅ Вход выполнен! Куки зашифрованы, вкладка будет открыта {ttl} мин после последней команды.",
-            reply_markup=kb.main_menu(),
-        )
+        if user_role is None:
+            await status_msg.edit_text(
+                f"✅ Вход выполнен! Куки зашифрованы, вкладка будет открыта {ttl} мин после последней команды.\n\n"
+                "Кто вы? Выберите свою роль:",
+                reply_markup=kb.role_menu(),
+            )
+        else:
+            await status_msg.edit_text(
+                f"✅ Вход выполнен! Куки зашифрованы, вкладка будет открыта {ttl} мин после последней команды.",
+                reply_markup=kb.main_menu(user_role),
+            )
     elif result.status == "bad_code":
         await status_msg.edit_text(
             f"❌ {result.message}\nВведите код повторно:",
@@ -145,14 +159,17 @@ async def got_code(message: Message, state: FSMContext, user_id: int,
 
 
 @router.callback_query(StateFilter(Auth), Step.filter(F.action == "cancel"))
-async def cancel_auth(callback: CallbackQuery, state: FSMContext, user_id: int,
+async def cancel_auth(callback: CallbackQuery, state: FSMContext, user_id: int, user_role: str | None,
                       worker: BrowserWorker, browser: CrmBrowser):
     await callback.answer()
     await strip_keyboard(callback)
     await state.clear()
     with suppress(Exception):
         await worker.run(browser.close_session, user_id)
-    keyboard = kb.main_menu() if has_user_cookies(user_id) else kb.auth_menu()
+    if has_user_cookies(user_id):
+        keyboard = kb.main_menu(user_role) if user_role else kb.role_menu()
+    else:
+        keyboard = kb.auth_menu()
     await callback.message.answer("Вход отменён.", reply_markup=keyboard)
 
 

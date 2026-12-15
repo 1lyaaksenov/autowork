@@ -91,3 +91,14 @@ class LessonService:
     def save(self, user_id: int) -> None:
         driver = self.browser.activate(user_id)
         lesson_form.save(driver)
+
+    def open_lesson(self, user_id: int, index: int) -> dict:
+        """Кликает по занятию, затем «Провести». Возвращает данные формы."""
+        driver = self.browser.activate(user_id)
+        state = self._states[user_id]
+        lesson = state.lessons[index]
+        get_teachers(driver, lesson)
+        info = lesson_form.open_form(driver)
+        info["title"] = f"{date.fromisoformat(lesson['date']):%d.%m} {lesson['time']}"
+        info["lesson"] = dict(lesson)
+        return info

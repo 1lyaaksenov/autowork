@@ -1,6 +1,7 @@
 """Точка входа: python main.py"""
 import asyncio
 import logging
+from contextlib import suppress
 
 from aiogram import Bot, Dispatcher
 from aiogram.fsm.storage.memory import MemoryStorage
@@ -9,6 +10,8 @@ from app.bot.handlers import build_router
 from app.bot.middlewares import AuthRequiredMiddleware, UserContextMiddleware
 from app.config import get_settings
 from app.crm.browser import CrmBrowser
+from app.services.announce_service import AnnounceScheduler
+from app.services.announce_store import AnnounceStore
 from app.services.browser_worker import BrowserWorker
 from app.services.lesson_service import LessonService
 from app.services.pyrogram_service import PyrogramService
@@ -34,15 +37,22 @@ async def main() -> None:
     browser = CrmBrowser()
     lessons = LessonService(browser)
     pyrogram = PyrogramService()
+    announce_store = AnnounceStore(settings.scheduler_db)
+    announce_scheduler = AnnounceScheduler(
+        store=announce_store,
+        worker=worker,
+        browser=browser,
+        lessons=lessons,
+    )
     browser.set_on_expire(lessons.drop)
 
-    # worker, browser, lessons и pyrogram попадают в обработчики по имени параметра
     dispatcher = Dispatcher(
         storage=MemoryStorage(),
         worker=worker,
         browser=browser,
         lessons=lessons,
         pyrogram=pyrogram,
+        announce_store=announce_store,
     )
     user_ctx = UserContextMiddleware(settings.admin_id)
     dispatcher.message.outer_middleware(user_ctx)
@@ -54,11 +64,18 @@ async def main() -> None:
 
     dispatcher.include_router(build_router())
 
+    bot = Bot(settings.bot_token)
     cleanup_task = asyncio.create_task(cleanup_sessions(worker, browser))
+    scheduler_task = asyncio.create_task(announce_scheduler.run_forever(bot))
     try:
-        await dispatcher.start_polling(Bot(settings.bot_token))
+        await dispatcher.start_polling(bot)
     finally:
         cleanup_task.cancel()
+        scheduler_task.cancel()
+        with suppress(asyncio.CancelledError):
+            await cleanup_task
+        with suppress(asyncio.CancelledError):
+            await scheduler_task
         await pyrogram.close_all()
         await worker.run(browser.close)
         worker.shutdown()

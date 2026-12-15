@@ -18,14 +18,14 @@ BUSY_TEXT = "Сейчас идёт проведение урока. Законч
 
 
 @router.callback_query(Menu.filter(F.action == "next_lesson"))
-async def next_lesson(callback: CallbackQuery, user_id: int, worker: BrowserWorker,
+async def next_lesson(callback: CallbackQuery, user_id: int, user_role: str | None, worker: BrowserWorker,
                       browser: CrmBrowser, lessons: LessonService):
     if lessons.is_open(user_id):  # вкладка этого пользователя занята формой урока
         await callback.answer(BUSY_TEXT, show_alert=True)
         return
     text = await load(callback, worker, fetch_next_lesson, browser, user_id)
     if text:
-        await show(callback, text, main_menu())
+        await show(callback, text, main_menu(user_role))
 
 
 @router.callback_query(Menu.filter(F.action == "week"))

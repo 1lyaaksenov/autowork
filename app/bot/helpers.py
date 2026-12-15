@@ -9,9 +9,11 @@ from app.bot.keyboards import auth_menu, main_menu
 from app.crm.auth import LoginRequired
 from app.crm.browser import SessionExpired
 from app.services.browser_worker import BrowserWorker
+from app.services.user_role_store import get_user_role
 
 log = logging.getLogger(__name__)
 
+ROLE_PROMPT_TEXT = "Кто вы? Выберите свою роль:"
 AUTH_REQUIRED_TEXT = "Для начала работы нужно войти в личный кабинет CRM."
 LOGIN_REQUIRED_TEXT = "Сессия в CRM истекла. Нажмите кнопку ниже, чтобы войти заново."
 SESSION_EXPIRED_TEXT = "Вкладка закрылась из-за неактивности (40 минут). Попробуйте ещё раз."
@@ -43,5 +45,6 @@ async def load(callback: CallbackQuery, worker: BrowserWorker, func, *args):
     except Exception:
         log.exception("Не удалось получить расписание")
         error = ERROR_TEXT
-    await show(callback, error, main_menu())
+    role = get_user_role(callback.from_user.id) if callback.from_user else None
+    await show(callback, error, main_menu(role))
     return None
