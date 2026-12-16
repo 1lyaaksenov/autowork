@@ -9,7 +9,6 @@ from app.bot.keyboards import auth_menu, main_menu
 from app.crm.auth import LoginRequired
 from app.crm.browser import SessionExpired
 from app.services.browser_worker import BrowserWorker
-from app.services.user_role_store import get_user_role
 
 log = logging.getLogger(__name__)
 
@@ -31,7 +30,7 @@ async def strip_keyboard(callback: CallbackQuery) -> None:
         await callback.message.edit_reply_markup(reply_markup=None)
 
 
-async def load(callback: CallbackQuery, worker: BrowserWorker, func, *args):
+async def load(callback: CallbackQuery, worker: BrowserWorker, func, *args, role: str | None = None):
     """Запускает Selenium-функцию и показывает ошибку. При ошибке возвращает None."""
     await callback.answer()
     await show(callback, "⏳ Загружаю расписание...", None)
@@ -45,6 +44,5 @@ async def load(callback: CallbackQuery, worker: BrowserWorker, func, *args):
     except Exception:
         log.exception("Не удалось получить расписание")
         error = ERROR_TEXT
-    role = get_user_role(callback.from_user.id) if callback.from_user else None
     await show(callback, error, main_menu(role))
     return None

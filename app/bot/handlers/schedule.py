@@ -23,14 +23,14 @@ async def next_lesson(callback: CallbackQuery, user_id: int, user_role: str | No
     if lessons.is_open(user_id):  # вкладка этого пользователя занята формой урока
         await callback.answer(BUSY_TEXT, show_alert=True)
         return
-    text = await load(callback, worker, fetch_next_lesson, browser, user_id)
+    text = await load(callback, worker, fetch_next_lesson, browser, user_id, role=user_role)
     if text:
         await show(callback, text, main_menu(user_role))
 
 
 @router.callback_query(Menu.filter(F.action == "week"))
 @router.callback_query(Week.filter())
-async def week(callback: CallbackQuery, user_id: int, worker: BrowserWorker,
+async def week(callback: CallbackQuery, user_id: int, user_role: str | None, worker: BrowserWorker,
                browser: CrmBrowser, lessons: LessonService, callback_data: Menu | Week):
     if lessons.is_open(user_id):
         await callback.answer(BUSY_TEXT, show_alert=True)
@@ -38,7 +38,7 @@ async def week(callback: CallbackQuery, user_id: int, worker: BrowserWorker,
     monday = None
     if isinstance(callback_data, Week) and callback_data.monday:
         monday = date.fromisoformat(callback_data.monday)
-    result = await load(callback, worker, fetch_week, browser, user_id, monday)
+    result = await load(callback, worker, fetch_week, browser, user_id, monday, role=user_role)
     if result:
         monday, schedule = result
         sunday = monday + timedelta(days=6)

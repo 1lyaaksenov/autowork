@@ -10,11 +10,10 @@ from app.bot.handlers import build_router
 from app.bot.middlewares import AuthRequiredMiddleware, UserContextMiddleware
 from app.config import get_settings
 from app.crm.browser import CrmBrowser
+from app.db import AnnouncementRepository, Database, NotesRepository, UserRepository
 from app.services.announce_service import AnnounceScheduler
-from app.services.announce_store import AnnounceStore
 from app.services.browser_worker import BrowserWorker
 from app.services.lesson_service import LessonService
-from app.services.notes_store import NotesStore
 from app.services.pyrogram_service import PyrogramService
 
 CLEANUP_INTERVAL_SECONDS = 120  # как часто проверять истёкшие (40 мин) вкладки
@@ -34,18 +33,21 @@ async def main() -> None:
     settings = get_settings()
     settings.require_bot()
 
+    db = Database(settings.db_path)
+    users_repo = UserRepository(db)
+    announce_repo = AnnouncementRepository(db)
+    notes_repo = NotesRepository(db)
+
     worker = BrowserWorker()
     browser = CrmBrowser()
     lessons = LessonService(browser)
     pyrogram = PyrogramService()
-    announce_store = AnnounceStore(settings.scheduler_db)
     announce_scheduler = AnnounceScheduler(
-        store=announce_store,
+        store=announce_repo,
         worker=worker,
         browser=browser,
         lessons=lessons,
     )
-    notes_store = NotesStore(settings.notes_db)
     browser.set_on_expire(lessons.drop)
 
     dispatcher = Dispatcher(
@@ -54,10 +56,11 @@ async def main() -> None:
         browser=browser,
         lessons=lessons,
         pyrogram=pyrogram,
-        announce_store=announce_store,
-        notes_store=notes_store,
+        users_repo=users_repo,
+        announce_store=announce_repo,
+        notes_store=notes_repo,
     )
-    user_ctx = UserContextMiddleware(settings.admin_id, notes_store=notes_store)
+    user_ctx = UserContextMiddleware(settings.admin_id, users_repo=users_repo)
     dispatcher.message.outer_middleware(user_ctx)
     dispatcher.callback_query.outer_middleware(user_ctx)
 

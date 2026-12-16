@@ -9,7 +9,7 @@ from app.bot.keyboards import auth_menu, main_menu, role_menu
 from app.crm.cookie_store import has_user_cookies
 from app.services.browser_worker import BrowserWorker
 from app.services.lesson_service import LessonService
-from app.services.user_role_store import ROLE_LABELS, VALID_ROLES, set_user_role
+from app.db import ROLE_LABELS, VALID_ROLES, UserRepository
 
 router = Router(name="start")
 
@@ -51,11 +51,12 @@ async def role_btn(callback: CallbackQuery, state: FSMContext, user_id: int, les
 
 
 @router.callback_query(Role.filter(F.value.in_(VALID_ROLES)))
-async def pick_role(callback: CallbackQuery, callback_data: Role, state: FSMContext, user_id: int):
+async def pick_role(callback: CallbackQuery, callback_data: Role, state: FSMContext,
+                    user_id: int, users_repo: UserRepository):
     await callback.answer()
     await state.clear()
     role = callback_data.value
-    set_user_role(user_id, role)
+    users_repo.set_role(user_id, role)
     label = ROLE_LABELS[role]
 
     if not has_user_cookies(user_id):

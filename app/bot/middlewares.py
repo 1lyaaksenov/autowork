@@ -1,4 +1,4 @@
-"""Мидлвари доступа: контекст пользователя, выбор роли и проверка авторизации в CRM."""
+"""Мидлвари доступа: синхронизация пользователя в БД, выбор роли и проверка авторизации в CRM."""
 from aiogram import BaseMiddleware
 from aiogram.fsm.context import FSMContext
 from aiogram.types import CallbackQuery, Message
@@ -7,25 +7,31 @@ from app.bot.callbacks import Menu
 from app.bot.helpers import AUTH_REQUIRED_TEXT, ROLE_PROMPT_TEXT, show
 from app.bot.keyboards import auth_menu, role_menu
 from app.crm.cookie_store import has_user_cookies
-from app.services.user_role_store import get_user_role
+from app.db.users import UserRepository
 
 
 class UserContextMiddleware(BaseMiddleware):
-    """Прокидывает user_id, is_admin и user_role во все обработчики."""
+    """Синхронизирует пользователя в таблице users и прокидывает контекст в обработчики."""
 
-    def __init__(self, admin_id: int | None, notes_store=None) -> None:
+    def __init__(self, admin_id: int | None, users_repo: UserRepository) -> None:
         self.admin_id = admin_id
-        self.notes_store = notes_store
+        self.users_repo = users_repo
 
     async def __call__(self, handler, event, data):
         user = data.get("event_from_user")
         if user is None:
             return None
-        if self.notes_store is not None:
-            self.notes_store.register_user(user.id)
+        is_admin = self.admin_id is not None and user.id == self.admin_id
+        record = self.users_repo.upsert_from_tg(
+            user_id=user.id,
+            username=user.username,
+            full_name=user.full_name,
+            is_admin=is_admin,
+        )
         data["user_id"] = user.id
-        data["is_admin"] = self.admin_id is not None and user.id == self.admin_id
-        data["user_role"] = get_user_role(user.id)
+        data["is_admin"] = is_admin
+        data["user_role"] = record.role
+        data["user_record"] = record
         return await handler(event, data)
 
 

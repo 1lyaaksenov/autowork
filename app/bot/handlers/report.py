@@ -29,7 +29,7 @@ from app.services.pyrogram_service import (
     PyrogramService,
 )
 from app.services.report_service import fetch_previous_week_report_items
-from app.services.user_role_store import ROLE_ASSISTANT
+from app.db import ROLE_ASSISTANT
 
 log = logging.getLogger(__name__)
 router = Router(name="report")

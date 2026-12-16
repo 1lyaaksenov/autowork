@@ -28,7 +28,7 @@ from app.services.announce_service import (
     parse_schedule_time,
     resolve_preset,
 )
-from app.services.announce_store import AnnounceStore, ScheduledAnnouncement
+from app.db import AnnouncementRepository, ROLE_ASSISTANT, ScheduledAnnouncement
 from app.services.browser_worker import BrowserWorker
 from app.services.lesson_service import LessonService
 
@@ -178,7 +178,10 @@ async def _apply_reschedule(message: Message, state: FSMContext, user_id: int,
 # --- вход в раздел и навигация ----------------------------------------------
 @router.callback_query(Menu.filter(F.action == "announce"))
 async def open_announce_hub(callback: CallbackQuery, state: FSMContext, user_id: int,
-                            announce_store: AnnounceStore):
+                            user_role: str | None, announce_store: AnnouncementRepository):
+    if user_role == ROLE_ASSISTANT:
+        await callback.answer("Эта функция доступна только тьюторам", show_alert=True)
+        return
     await callback.answer()
     await _show_hub(callback, state, user_id, announce_store)
 

@@ -18,7 +18,6 @@ from app.services.announce_service import (
     parse_schedule_time,
     resolve_preset,
 )
-from app.services.announce_store import AnnounceStore
 from app.bot import keyboards as kb
 from app.bot.callbacks import Menu, Pick, Step
 from app.bot.helpers import (
@@ -33,9 +32,10 @@ from app.bot.texts import form_summary
 from app.config import get_settings
 from app.crm.auth import LoginRequired
 from app.crm.browser import SessionExpired
+from app.db import AnnouncementRepository
 from app.services.browser_worker import BrowserWorker
 from app.services.lesson_service import LessonService
-from app.services.user_role_store import get_user_role
+
 
 log = logging.getLogger(__name__)
 router = Router(name="lesson_done")
@@ -45,12 +45,14 @@ BONUS_RE = re.compile(r"\d+(\.\d+)?")
 
 # --- общие функции ----------------------------------------------------------
 async def abort(message: Message, state: FSMContext, user_id: int, worker, lessons,
-                text: str, keyboard=None) -> None:
+                text: str, keyboard=None, role: str | None = None) -> None:
     """Закрывает форму урока, сбрасывает диалог и возвращает в меню."""
+    if role is None:
+        role = (await state.get_data()).get("role")
     await state.clear()
     with suppress(Exception):
         await worker.run(lessons.close, user_id)
-    await message.answer(text, reply_markup=keyboard or kb.main_menu(get_user_role(user_id)))
+    await message.answer(text, reply_markup=keyboard or kb.main_menu(role))
 
 
 async def call(message: Message, state: FSMContext, user_id: int, worker, lessons, func, *args):
@@ -162,10 +164,11 @@ async def show_review(message: Message, state: FSMContext) -> None:
 
 # --- запуск и выбор занятия ---------------------------------------------------
 @router.callback_query(Menu.filter(F.action == "done"))
-async def begin(callback: CallbackQuery, state: FSMContext, user_id: int,
+async def begin(callback: CallbackQuery, state: FSMContext, user_id: int, user_role: str | None,
                 worker: BrowserWorker, lessons: LessonService):
     await callback.answer()
     await state.clear()
+    await state.update_data(role=user_role)
     await show(callback, "⏳ Открываю календарь...", None)
     ok, found = await call(callback.message, state, user_id, worker, lessons, lessons.start)
     if not ok:
@@ -369,7 +372,7 @@ async def _schedule_lesson_done(
     user_id: int,
     worker: BrowserWorker,
     lessons: LessonService,
-    announce_store: AnnounceStore,
+    announce_store: AnnouncementRepository,
     run_at,
 ) -> None:
     data = await state.get_data()
@@ -428,7 +431,7 @@ async def picked_lesson_schedule_preset(
     user_id: int,
     worker: BrowserWorker,
     lessons: LessonService,
-    announce_store: AnnounceStore,
+    announce_store: AnnouncementRepository,
 ):
     await callback.answer()
     await strip_keyboard(callback)
@@ -443,7 +446,7 @@ async def entered_lesson_schedule_time(
     user_id: int,
     worker: BrowserWorker,
     lessons: LessonService,
-    announce_store: AnnounceStore,
+    announce_store: AnnouncementRepository,
 ):
     try:
         run_at = parse_schedule_time(message.text)
@@ -457,11 +460,11 @@ async def entered_lesson_schedule_time(
 
 @router.callback_query(Step.filter(F.action.in_({"cancel", "finish"})))
 async def finish(callback: CallbackQuery, callback_data: Step, state: FSMContext,
-                 user_id: int, worker: BrowserWorker, lessons: LessonService):
+                 user_id: int, user_role: str | None, worker: BrowserWorker, lessons: LessonService):
     await callback.answer()
     await strip_keyboard(callback)
     text = "Отменено, форма закрыта." if callback_data.action == "cancel" else "Готово, форма закрыта."
-    await abort(callback.message, state, user_id, worker, lessons, text)
+    await abort(callback.message, state, user_id, worker, lessons, text, role=user_role)
 
 
 @router.callback_query(Step.filter())

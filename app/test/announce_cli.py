@@ -16,7 +16,6 @@
 """
 import argparse
 import logging
-import os
 import sys
 import time
 from datetime import date, datetime, timedelta
@@ -40,6 +39,16 @@ def _build_parser() -> argparse.ArgumentParser:
     p.add_argument("--list", action="store_true", help="Показать все запланированные задачи в БД")
     p.add_argument("--run-due", action="store_true", help="Выполнить созревшие задачи из БД и выйти")
     return p
+
+
+def _apply_cli_overrides(args: argparse.Namespace):
+    """Применяет флаги --headless и --allow-save поверх кэшированного Settings из .env."""
+    settings = get_settings()
+    if args.headless is not None:
+        object.__setattr__(settings, "headless", bool(args.headless))
+    if args.allow_save is not None:
+        object.__setattr__(settings, "allow_save", bool(args.allow_save))
+    return settings
 
 
 def _load_cli_cookies(user_id: int | None) -> list[dict]:
@@ -140,21 +149,15 @@ def _cmd_run_due(store, keep_open: bool) -> None:
 
 def main() -> None:
     args = _build_parser().parse_args()
-
-    # Переопределяем флаги окружения ДО первого вызова get_settings()
-    if args.headless is not None:
-        os.environ["HEADLESS"] = str(args.headless)
-    if args.allow_save is not None:
-        os.environ["ALLOW_SAVE"] = str(args.allow_save)
-
     logging.basicConfig(level=logging.INFO, format="%(asctime)s [%(levelname)s] %(message)s")
-    settings = get_settings()
+    settings = _apply_cli_overrides(args)
 
+    from app.db import AnnouncementRepository, Database
     from app.services.announce_service import format_lesson_title, format_run_at, parse_schedule_time
-    from app.services.announce_store import AnnounceStore
     from app.services.schedule_service import monday_of, today
 
-    store = AnnounceStore(args.db or settings.scheduler_db)
+    db = Database(args.db or settings.db_path)
+    store = AnnouncementRepository(db)
 
     if args.list:
         _cmd_list(store)

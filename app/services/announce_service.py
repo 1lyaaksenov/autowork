@@ -13,7 +13,7 @@ from app.crm.announce import apply_lesson_payload
 from app.crm.auth import LoginRequired
 from app.crm.browser import CrmBrowser, SessionExpired
 from app.crm.calendar import WEEKDAYS_SHORT, is_empty_makeup
-from app.services.announce_store import AnnounceStore, ScheduledAnnouncement
+from app.db import AnnouncementRepository, ScheduledAnnouncement
 from app.services.browser_worker import BrowserWorker
 from app.services.lesson_service import LessonService
 from app.services.schedule_service import fetch_week, go_to_week, monday_of
@@ -165,7 +165,7 @@ def execute_payload_sync(
 class AnnounceScheduler:
     def __init__(
         self,
-        store: AnnounceStore,
+        store: AnnouncementRepository,
         worker: BrowserWorker,
         browser: CrmBrowser,
         lessons: LessonService,

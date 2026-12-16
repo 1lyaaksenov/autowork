@@ -45,14 +45,12 @@ class Settings:
     allow_save: bool      # разрешить боту нажимать «Сохранить» в форме урока
     session_ttl_minutes: int
     max_sessions: int
-    cookies_file: Path    # для CLI-скриптов (client_topics.py)
+    cookies_file: Path    # для CLI-скриптов (client_topics.py, announce_cli.py)
     cookies_dir: Path     # зашифрованные куки пользователей бота
     pyrogram_dir: Path    # файлы сессий Pyrogram пользователей
-    roles_file: Path      # выбранные роли пользователей (tutor / assistant)
-    notes_db: Path        # SQLite-база личных и общих заметок
+    db_path: Path         # единая SQLite-база (users, анонсы, заметки, контакт-листы)
     data_dir: Path        # куки и файлы результатов (в Docker - том /data)
     timezone: ZoneInfo
-    scheduler_db: Path
 
     def require_bot(self) -> None:
         if not self.bot_token:
@@ -86,9 +84,7 @@ def get_settings() -> Settings:
         cookies_file=data_dir / "cookies.json",
         cookies_dir=data_dir / "cookies",
         pyrogram_dir=data_dir / "pyrogram",
-        roles_file=data_dir / "user_roles.json",
-        notes_db=data_dir / "notes.db",
+        db_path=data_dir / "autowork.db",
         data_dir=data_dir,
         timezone=ZoneInfo(os.getenv("TIMEZONE", "Europe/Moscow")),
-        scheduler_db=data_dir / "scheduled_announcements.db",
     )

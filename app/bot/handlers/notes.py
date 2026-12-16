@@ -5,6 +5,7 @@ from contextlib import suppress
 from datetime import datetime
 
 from aiogram import Bot, F, Router
+from aiogram.exceptions import TelegramForbiddenError
 from aiogram.filters import Command
 from aiogram.fsm.context import FSMContext
 from aiogram.types import CallbackQuery, Message
@@ -14,7 +15,7 @@ from app.bot.callbacks import Menu, NoteItemCb, NoteMenu
 from app.bot.helpers import show, strip_keyboard
 from app.bot.states import Notes
 from app.services.lesson_service import LessonService
-from app.services.notes_store import NoteItem, NotesStore
+from app.db import NoteItem, NotesRepository, UserRepository
 
 log = logging.getLogger(__name__)
 router = Router(name="notes")
@@ -74,7 +75,7 @@ async def _show_notes_list(
     state: FSMContext,
     user_id: int,
     is_admin: bool,
-    notes_store: NotesStore,
+    notes_store: NotesRepository,
     page: int = 0,
 ) -> None:
     await state.clear()
@@ -90,7 +91,7 @@ async def _show_notes_list(
 # --- открытие списка заметок ------------------------------------------------
 @router.message(Command("notes"))
 async def notes_cmd(message: Message, state: FSMContext, user_id: int, is_admin: bool,
-                    lessons: LessonService, notes_store: NotesStore):
+                    lessons: LessonService, notes_store: NotesRepository):
     if lessons.is_open(user_id):
         await message.answer(BUSY_TEXT)
         return
@@ -99,7 +100,7 @@ async def notes_cmd(message: Message, state: FSMContext, user_id: int, is_admin:
 
 @router.callback_query(Menu.filter(F.action == "notes"))
 async def notes_menu_btn(callback: CallbackQuery, state: FSMContext, user_id: int, is_admin: bool,
-                         lessons: LessonService, notes_store: NotesStore):
+                         lessons: LessonService, notes_store: NotesRepository):
     if lessons.is_open(user_id):
         await callback.answer(BUSY_TEXT, show_alert=True)
         return
@@ -109,7 +110,7 @@ async def notes_menu_btn(callback: CallbackQuery, state: FSMContext, user_id: in
 
 @router.callback_query(NoteMenu.filter(F.action == "list"))
 async def notes_page_btn(callback: CallbackQuery, callback_data: NoteMenu, state: FSMContext,
-                         user_id: int, is_admin: bool, notes_store: NotesStore):
+                         user_id: int, is_admin: bool, notes_store: NotesRepository):
     await callback.answer()
     await _show_notes_list(callback, state, user_id, is_admin, notes_store, page=callback_data.page)
 
@@ -129,7 +130,7 @@ async def start_new_note(callback: CallbackQuery, callback_data: NoteMenu, state
 
 @router.message(Notes.create_text, F.text)
 async def got_new_note_text(message: Message, state: FSMContext, user_id: int, is_admin: bool,
-                            notes_store: NotesStore):
+                            notes_store: NotesRepository):
     text = message.text.strip()
     if not text:
         await message.answer("Текст заметки не может быть пустым. Введите текст:")
@@ -165,7 +166,8 @@ async def start_new_global_note(callback: CallbackQuery, callback_data: NoteMenu
 
 @router.message(Notes.create_global_text, F.text)
 async def got_new_global_note_text(message: Message, state: FSMContext, user_id: int,
-                                   is_admin: bool, notes_store: NotesStore, bot: Bot):
+                                   is_admin: bool, notes_store: NotesRepository,
+                                   users_repo: UserRepository, bot: Bot):
     if not is_admin:
         await state.clear()
         await message.answer("Нет прав для создания общей заметки.")
@@ -183,28 +185,26 @@ async def got_new_global_note_text(message: Message, state: FSMContext, user_id:
     await state.clear()
 
     notified = 0
-    for target_uid in notes_store.list_known_users():
+    for target_uid in users_repo.list_active_user_ids():
         if target_uid == user_id:
             continue
-        with suppress(Exception):
+        try:
             await bot.send_message(
                 target_uid,
                 f"📢 Новая общая заметка от администратора:\n\n{note.text}",
                 reply_markup=kb.note_detail_menu(note, is_admin=False, page=0),
             )
             notified += 1
-
-    await message.answer(
-        f"✅ Общая заметка создана для всех (уведомлено пользователей: {notified})!\n\n"
-        f"{_render_note_card(note, is_admin=True)}",
-        reply_markup=kb.note_detail_menu(note, is_admin=True, page=0),
-    )
+        except TelegramForbiddenError:
+            users_repo.mark_bot_blocked(target_uid, True)
+        except Exception:
+            log.debug("Не удалось отправить уведомление о заметке user=%d", target_uid)
 
 
 # --- просмотр, выполнение, редактирование, удаление -------------------------
 @router.callback_query(NoteItemCb.filter(F.action == "view"))
 async def view_note(callback: CallbackQuery, callback_data: NoteItemCb, user_id: int,
-                    is_admin: bool, notes_store: NotesStore):
+                    is_admin: bool, notes_store: NotesRepository):
     note = notes_store.get_note(callback_data.note_id, user_id)
     if note is None:
         await callback.answer("Заметка не найдена или уже удалена.", show_alert=True)
@@ -219,7 +219,7 @@ async def view_note(callback: CallbackQuery, callback_data: NoteItemCb, user_id:
 
 @router.callback_query(NoteItemCb.filter(F.action == "toggle"))
 async def toggle_note_done(callback: CallbackQuery, callback_data: NoteItemCb, user_id: int,
-                           is_admin: bool, notes_store: NotesStore):
+                           is_admin: bool, notes_store: NotesRepository):
     note = notes_store.toggle_done(callback_data.note_id, user_id)
     if note is None:
         await callback.answer("Заметка не найдена или уже удалена.", show_alert=True)
@@ -234,7 +234,7 @@ async def toggle_note_done(callback: CallbackQuery, callback_data: NoteItemCb, u
 
 @router.callback_query(NoteItemCb.filter(F.action == "edit"))
 async def start_edit_note(callback: CallbackQuery, callback_data: NoteItemCb, state: FSMContext,
-                          user_id: int, is_admin: bool, notes_store: NotesStore):
+                          user_id: int, is_admin: bool, notes_store: NotesRepository):
     note = notes_store.get_note(callback_data.note_id, user_id)
     if note is None:
         await callback.answer("Заметка не найдена или уже удалена.", show_alert=True)
@@ -256,7 +256,7 @@ async def start_edit_note(callback: CallbackQuery, callback_data: NoteItemCb, st
 
 @router.message(Notes.edit_text, F.text)
 async def got_edited_note_text(message: Message, state: FSMContext, user_id: int,
-                               is_admin: bool, notes_store: NotesStore):
+                               is_admin: bool, notes_store: NotesRepository):
     text = message.text.strip()
     if not text:
         await message.answer("Текст заметки не может быть пустым. Введите новый текст:")
@@ -284,7 +284,7 @@ async def got_edited_note_text(message: Message, state: FSMContext, user_id: int
 
 @router.callback_query(NoteItemCb.filter(F.action == "delete"))
 async def delete_note(callback: CallbackQuery, callback_data: NoteItemCb, state: FSMContext,
-                      user_id: int, is_admin: bool, notes_store: NotesStore):
+                      user_id: int, is_admin: bool, notes_store: NotesRepository):
     outcome = notes_store.delete_note(callback_data.note_id, user_id, is_admin)
     if outcome is None:
         await callback.answer("Заметка уже удалена.", show_alert=True)
@@ -300,7 +300,7 @@ async def delete_note(callback: CallbackQuery, callback_data: NoteItemCb, state:
 # --- отмена и устаревшие кнопки ---------------------------------------------
 @router.callback_query(NoteMenu.filter(F.action == "cancel"))
 async def cancel_notes_flow(callback: CallbackQuery, callback_data: NoteMenu, state: FSMContext,
-                            user_id: int, is_admin: bool, notes_store: NotesStore):
+                            user_id: int, is_admin: bool, notes_store: NotesRepository):
     await callback.answer()
     await _show_notes_list(callback, state, user_id, is_admin, notes_store, page=callback_data.page)
 
