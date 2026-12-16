@@ -49,6 +49,7 @@ class Settings:
     cookies_dir: Path     # зашифрованные куки пользователей бота
     pyrogram_dir: Path    # файлы сессий Pyrogram пользователей
     roles_file: Path      # выбранные роли пользователей (tutor / assistant)
+    notes_db: Path        # SQLite-база личных и общих заметок
     data_dir: Path        # куки и файлы результатов (в Docker - том /data)
     timezone: ZoneInfo
     scheduler_db: Path
@@ -86,6 +87,7 @@ def get_settings() -> Settings:
         cookies_dir=data_dir / "cookies",
         pyrogram_dir=data_dir / "pyrogram",
         roles_file=data_dir / "user_roles.json",
+        notes_db=data_dir / "notes.db",
         data_dir=data_dir,
         timezone=ZoneInfo(os.getenv("TIMEZONE", "Europe/Moscow")),
         scheduler_db=data_dir / "scheduled_announcements.db",

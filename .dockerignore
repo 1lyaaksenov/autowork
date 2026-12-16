@@ -17,3 +17,5 @@ app/not for git
 *.zip
 Dockerfile
 docker-compose.yml
+notes.db*
+scheduled_announcements.db*

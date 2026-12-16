@@ -16,6 +16,8 @@ from app.bot.callbacks import (
     Step,
     Week,
     Role,
+    NoteItemCb,
+    NoteMenu,
 )
 from app.crm.calendar import WEEKDAYS, WEEKDAYS_SHORT
 
@@ -58,7 +60,10 @@ def main_menu(role: str | None = "tutor") -> InlineKeyboardMarkup:
             _button("📌 Ближайший урок", Menu(action="next_lesson")),
             _button("📅 Ближайшая неделя", Menu(action="week")),
         ],
-        [_button("✍️ Провести урок", Menu(action="done"))],
+        [
+            _button("✍️ Провести урок", Menu(action="done")),
+            _button("📝 Заметки", Menu(action="notes")),
+        ],
         report_row,
         [
             _button("👤 Сменить роль", Menu(action="role")),
@@ -249,3 +254,54 @@ def scheduled_task_menu(task_id: int) -> InlineKeyboardMarkup:
         [_button("🗑 Отменить отправку", AnnounceTask(task_id=task_id, action="cancel"))],
         [_button("◀ К списку", AnnounceStep(action="back_list"))],
     )
+
+
+def notes_list_menu(notes: list, is_admin: bool, page: int, total_pages: int) -> InlineKeyboardMarkup:
+    rows = []
+    for note in notes:
+        status_icon = "✅" if note.done else "⬜️"
+        prefix = f"📢{status_icon} " if note.is_global else f"{status_icon} "
+        preview = " ".join(note.text.split())
+        if len(preview) > 45:
+            preview = preview[:44] + "…"
+        rows.append([_button(f"{prefix}{preview}", NoteItemCb(note_id=note.id, action="view", page=page))])
+
+    if total_pages > 1:
+        nav = []
+        if page > 0:
+            nav.append(_button("◀ Назад", NoteMenu(action="list", page=page - 1)))
+        if page + 1 < total_pages:
+            nav.append(_button("Вперёд ▶", NoteMenu(action="list", page=page + 1)))
+        if nav:
+            rows.append(nav)
+
+    create_row = [_button("➕ Новая заметка", NoteMenu(action="new", page=page))]
+    if is_admin:
+        create_row.append(_button("📢 Для всех", NoteMenu(action="new_global", page=page)))
+    rows.append(create_row)
+    rows.append([_button("🏠 Меню", Menu(action="menu"))])
+    return _markup(*rows)
+
+
+def note_detail_menu(note, is_admin: bool, page: int) -> InlineKeyboardMarkup:
+    toggle_label = "↩️ Вернуть в активные" if note.done else "✅ Отметить выполненной"
+    rows = [
+        [_button(toggle_label, NoteItemCb(note_id=note.id, action="toggle", page=page))],
+    ]
+    can_edit = (not note.is_global) or is_admin
+    if can_edit:
+        rows.append([_button("✏️ Изменить", NoteItemCb(note_id=note.id, action="edit", page=page))])
+
+    if note.is_global and not is_admin:
+        delete_label = "🙈 Скрыть у себя"
+    elif note.is_global and is_admin:
+        delete_label = "🗑 Удалить для всех"
+    else:
+        delete_label = "🗑 Удалить"
+    rows.append([_button(delete_label, NoteItemCb(note_id=note.id, action="delete", page=page))])
+    rows.append([_button("◀ К заметкам", NoteMenu(action="list", page=page))])
+    return _markup(*rows)
+
+
+def notes_cancel_menu(page: int = 0) -> InlineKeyboardMarkup:
+    return _markup([_button("✖ Отмена", NoteMenu(action="cancel", page=page))])

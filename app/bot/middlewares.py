@@ -13,13 +13,16 @@ from app.services.user_role_store import get_user_role
 class UserContextMiddleware(BaseMiddleware):
     """Прокидывает user_id, is_admin и user_role во все обработчики."""
 
-    def __init__(self, admin_id: int | None) -> None:
+    def __init__(self, admin_id: int | None, notes_store=None) -> None:
         self.admin_id = admin_id
+        self.notes_store = notes_store
 
     async def __call__(self, handler, event, data):
         user = data.get("event_from_user")
         if user is None:
             return None
+        if self.notes_store is not None:
+            self.notes_store.register_user(user.id)
         data["user_id"] = user.id
         data["is_admin"] = self.admin_id is not None and user.id == self.admin_id
         data["user_role"] = get_user_role(user.id)

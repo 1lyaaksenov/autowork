@@ -1,6 +1,6 @@
 from aiogram import Router
 
-from app.bot.handlers import announce, auth, lesson_done, report, schedule, start, stubs
+from app.bot.handlers import announce, auth, lesson_done, notes, report, schedule, start, stubs
 
 
 def build_router() -> Router:
@@ -12,6 +12,7 @@ def build_router() -> Router:
         schedule.router,
         report.router,
         announce.router,
+        notes.router,
         lesson_done.router,
         stubs.router,
     )

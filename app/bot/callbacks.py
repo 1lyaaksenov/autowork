@@ -3,7 +3,7 @@ from aiogram.filters.callback_data import CallbackData
 
 
 class Menu(CallbackData, prefix="menu"):
-    action: str  # menu, next_lesson, week, done, report, announce, role, login, logout
+    action: str  # menu, next_lesson, week, done, report, announce, notes, role, login, logout
 
 
 class Role(CallbackData, prefix="role"):
@@ -48,3 +48,14 @@ class AnnounceTask(CallbackData, prefix="annt"):
 
 class SchedulePreset(CallbackData, prefix="schp"):
     preset: str  # +15m, +1h, today18, tomorrow10
+
+
+class NoteMenu(CallbackData, prefix="nm"):
+    action: str  # list, new, new_global, cancel
+    page: int = 0
+
+
+class NoteItemCb(CallbackData, prefix="ni"):
+    note_id: int
+    action: str = "view"  # view, toggle, edit, delete
+    page: int = 0

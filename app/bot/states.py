@@ -39,3 +39,7 @@ class Report(StatesGroup):
     tg_code = State()      # код из Telegram для Pyrogram
     tg_password = State()  # облачный пароль Telegram (если включён)
 
+class Notes(StatesGroup):
+    create_text = State()         # текст новой личной заметки
+    create_global_text = State()  # текст общей заметки от админа для всех
+    edit_text = State()           # новый текст при редактировании заметки

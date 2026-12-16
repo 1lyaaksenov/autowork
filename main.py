@@ -14,6 +14,7 @@ from app.services.announce_service import AnnounceScheduler
 from app.services.announce_store import AnnounceStore
 from app.services.browser_worker import BrowserWorker
 from app.services.lesson_service import LessonService
+from app.services.notes_store import NotesStore
 from app.services.pyrogram_service import PyrogramService
 
 CLEANUP_INTERVAL_SECONDS = 120  # как часто проверять истёкшие (40 мин) вкладки
@@ -44,6 +45,7 @@ async def main() -> None:
         browser=browser,
         lessons=lessons,
     )
+    notes_store = NotesStore(settings.notes_db)
     browser.set_on_expire(lessons.drop)
 
     dispatcher = Dispatcher(
@@ -53,8 +55,9 @@ async def main() -> None:
         lessons=lessons,
         pyrogram=pyrogram,
         announce_store=announce_store,
+        notes_store=notes_store,
     )
-    user_ctx = UserContextMiddleware(settings.admin_id)
+    user_ctx = UserContextMiddleware(settings.admin_id, notes_store=notes_store)
     dispatcher.message.outer_middleware(user_ctx)
     dispatcher.callback_query.outer_middleware(user_ctx)
 

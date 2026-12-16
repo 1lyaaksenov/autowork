@@ -13,3 +13,4 @@ not for git/
 .idea/
 user_roles.json
 scheduled_announcements.db*
+notes.db*
