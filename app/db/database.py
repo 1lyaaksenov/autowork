@@ -9,7 +9,7 @@ from app.config import get_settings
 
 log = logging.getLogger(__name__)
 
-SCHEMA_VERSION = 1
+SCHEMA_VERSION = 2
 
 SCHEMA_SQL = """
 CREATE TABLE IF NOT EXISTS users (
@@ -195,8 +195,50 @@ class Database:
             conn.executescript(SCHEMA_SQL)
             if current_version == 0:
                 self._import_legacy_files(conn)
+            if current_version < 2:
+                self._migrate_to_v2(conn)
             if current_version < SCHEMA_VERSION:
                 conn.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")
+
+    @staticmethod
+    def _migrate_to_v2(conn: sqlite3.Connection) -> None:
+        """Добавляет tg_user_id и role в contact_list_items (безопасно для новой и старой БД)."""
+        cols = {
+            row["name"]
+            for row in conn.execute("PRAGMA table_info(contact_list_items)").fetchall()
+        }
+        if "tg_user_id" not in cols:
+            conn.execute("ALTER TABLE contact_list_items ADD COLUMN tg_user_id INTEGER")
+            conn.execute(
+                """
+                UPDATE contact_list_items
+                SET tg_user_id = target_user_id
+                WHERE tg_user_id IS NULL AND target_user_id IS NOT NULL
+                """
+            )
+        if "role" not in cols:
+            conn.execute(
+                "ALTER TABLE contact_list_items ADD COLUMN role TEXT CHECK (role IN ('tutor', 'assistant'))"
+            )
+        conn.execute(
+            """
+            CREATE INDEX IF NOT EXISTS idx_contact_items_role
+            ON contact_list_items (role, is_active)
+            """
+        )
+        conn.execute(
+            """
+            CREATE INDEX IF NOT EXISTS idx_contact_items_crm_name
+            ON contact_list_items (crm_name COLLATE NOCASE)
+            """
+        )
+        conn.execute(
+            """
+            CREATE UNIQUE INDEX IF NOT EXISTS idx_contact_items_unique_tg_id
+            ON contact_list_items (list_id, tg_user_id)
+            WHERE tg_user_id IS NOT NULL
+            """
+        )
 
     def _import_legacy_files(self, conn: sqlite3.Connection) -> None:
         """Одноразовый перенос данных из старых файлов (user_roles.json, scheduled_announcements.db, notes.db)."""

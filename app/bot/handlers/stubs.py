@@ -17,5 +17,5 @@ async def in_development(callback: CallbackQuery, user_role: str | None):
 
 
 @router.message()
-async def fallback_message(message: Message, user_role: str | None):
-    await message.answer("Выберите действие в меню:", reply_markup=main_menu(user_role))
+async def fallback_message(message: Message, user_role: str | None, is_admin: bool):
+    await message.answer("Выберите действие в меню:", reply_markup=main_menu(user_role, is_admin))

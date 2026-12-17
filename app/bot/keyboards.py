@@ -18,8 +18,14 @@ from app.bot.callbacks import (
     Role,
     NoteItemCb,
     NoteMenu,
+    ContactItemCb,
+    ContactKindCb,
+    ContactListCb,
+    ContactPickUserCb,
+    ContactRoleCb,
 )
 from app.crm.calendar import WEEKDAYS, WEEKDAYS_SHORT
+
 
 
 
@@ -46,16 +52,14 @@ def role_menu() -> InlineKeyboardMarkup:
         ]
     )
 
-
 def cancel_menu() -> InlineKeyboardMarkup:
     return _markup([CANCEL])
 
-
-def main_menu(role: str | None = "tutor") -> InlineKeyboardMarkup:
+def main_menu(role: str | None = "tutor", is_admin: bool = False) -> InlineKeyboardMarkup:
     report_row = [_button("📊 Сгенерировать отчёт", Menu(action="report"))]
     if role != "assistant":
         report_row.append(_button("📣 Сгенерировать анонс", Menu(action="announce")))
-    return _markup(
+    rows = [
         [
             _button("📌 Ближайший урок", Menu(action="next_lesson")),
             _button("📅 Ближайшая неделя", Menu(action="week")),
@@ -65,10 +69,144 @@ def main_menu(role: str | None = "tutor") -> InlineKeyboardMarkup:
             _button("📝 Заметки", Menu(action="notes")),
         ],
         report_row,
+    ]
+    if is_admin:
+        rows.append([_button("📇 Контакт-листы", Menu(action="contacts"))])
+    rows.append([
+        _button("👤 Сменить роль", Menu(action="role")),
+        _button("🚪 Выйти из аккаунта", Menu(action="logout")),
+    ])
+    return _markup(*rows)
+
+def contact_lists_menu(lists: list) -> InlineKeyboardMarkup:
+    kind_icons = {"assistants": "🧑‍💻", "tutors": "👨‍🏫", "custom": "📁"}
+    rows = []
+    for cl in lists:
+        icon = kind_icons.get(cl.kind, "📁")
+        label = f"{icon} {cl.name} ({cl.items_count})"
+        rows.append([_button(label[:60], ContactListCb(action="view", list_id=cl.id, page=0))])
+    rows.append([_button("➕ Создать список", ContactListCb(action="new"))])
+    rows.append([_button("🏠 Меню", Menu(action="menu"))])
+    return _markup(*rows)
+
+
+def contact_list_kind_menu() -> InlineKeyboardMarkup:
+    return _markup(
         [
-            _button("👤 Сменить роль", Menu(action="role")),
-            _button("🚪 Выйти из аккаунта", Menu(action="logout")),
+            _button("🧑‍💻 Ассистенты", ContactKindCb(kind="assistants")),
+            _button("👨‍🏫 Тьюторы", ContactKindCb(kind="tutors")),
         ],
+        [_button("📁 Общий / свой список", ContactKindCb(kind="custom"))],
+        [_button("✖ Отмена", ContactListCb(action="cancel"))],
+    )
+
+
+def contact_list_items_menu(list_id: int, items: list, page: int, total_pages: int) -> InlineKeyboardMarkup:
+    rows = []
+    for item in items:
+        role_icon = "👨‍🏫" if item.role == "tutor" else "🧑‍💻"
+        warn = "" if item.effective_tg_id else " ⚠️"
+        if item.crm_name and item.crm_name.lower() != item.label.lower():
+            text = f"{role_icon} {item.label} • {item.crm_name}{warn}"
+        else:
+            text = f"{role_icon} {item.label}{warn}"
+        rows.append([
+            _button(
+                text[:60],
+                ContactItemCb(action="view", list_id=list_id, item_id=item.id, page=page),
+            )
+        ])
+
+    if total_pages > 1:
+        nav = []
+        if page > 0:
+            nav.append(_button("◀ Назад", ContactListCb(action="view", list_id=list_id, page=page - 1)))
+        if page + 1 < total_pages:
+            nav.append(_button("Вперёд ▶", ContactListCb(action="view", list_id=list_id, page=page + 1)))
+        if nav:
+            rows.append(nav)
+
+    rows.append([
+        _button("➕ Вручную", ContactListCb(action="add", list_id=list_id, page=page)),
+        _button("👥 Из бота", ContactListCb(action="add_from_bot", list_id=list_id, page=page)),
+    ])
+    rows.append([
+        _button("✏️ Переименовать", ContactListCb(action="rename", list_id=list_id, page=page)),
+        _button("🗑 Удалить список", ContactListCb(action="delete", list_id=list_id, page=page)),
+    ])
+    rows.append([_button("◀ К спискам", ContactListCb(action="lists"))])
+    return _markup(*rows)
+
+
+def contact_pick_bot_users_menu(list_id: int, users: list, page: int, total_pages: int) -> InlineKeyboardMarkup:
+    rows = []
+    for u in users:
+        role_icon = "👨‍🏫" if u.role == "tutor" else ("🧑‍💻" if u.role == "assistant" else "👤")
+        name = u.crm_name or u.tg_full_name or str(u.user_id)
+        uname = f" (@{u.tg_username})" if u.tg_username else ""
+        label = f"{role_icon} {name}{uname}"
+        rows.append([
+            _button(
+                label[:60],
+                ContactPickUserCb(list_id=list_id, target_user_id=u.user_id, page=page),
+            )
+        ])
+
+    if total_pages > 1:
+        nav = []
+        if page > 0:
+            nav.append(_button("◀ Назад", ContactListCb(action="add_from_bot", list_id=list_id, page=page - 1)))
+        if page + 1 < total_pages:
+            nav.append(_button("Вперёд ▶", ContactListCb(action="add_from_bot", list_id=list_id, page=page + 1)))
+        if nav:
+            rows.append(nav)
+
+    rows.append([_button("◀ К списку", ContactListCb(action="view", list_id=list_id, page=0))])
+    return _markup(*rows)
+
+
+def contact_role_menu(list_id: int = 0, page: int = 0) -> InlineKeyboardMarkup:
+    return _markup(
+        [
+            _button("👨‍🏫 Тьютор", ContactRoleCb(role="tutor")),
+            _button("🧑‍💻 Ассистент", ContactRoleCb(role="assistant")),
+        ],
+        [_button("✖ Отмена", ContactListCb(action="cancel", list_id=list_id, page=page))],
+    )
+
+
+def contact_skip_crm_menu(list_id: int, page: int = 0) -> InlineKeyboardMarkup:
+    return _markup(
+        [_button("⏭ Пропустить", ContactListCb(action="skip_crm", list_id=list_id, page=page))],
+        [_button("✖ Отмена", ContactListCb(action="cancel", list_id=list_id, page=page))],
+    )
+
+
+def contact_edit_crm_menu(list_id: int, item_id: int, page: int = 0) -> InlineKeyboardMarkup:
+    return _markup(
+        [_button("🧹 Очистить имя в CRM", ContactItemCb(action="clear_crm", list_id=list_id, item_id=item_id, page=page))],
+        [_button("✖ Отмена", ContactListCb(action="cancel", list_id=list_id, page=page))],
+    )
+
+
+def contact_cancel_menu(list_id: int = 0, page: int = 0) -> InlineKeyboardMarkup:
+    return _markup([_button("✖ Отмена", ContactListCb(action="cancel", list_id=list_id, page=page))])
+
+
+def contact_item_detail_menu(item, page: int = 0) -> InlineKeyboardMarkup:
+    lid = item.list_id
+    iid = item.id
+    return _markup(
+        [
+            _button("✏️ Короткое имя", ContactItemCb(action="edit_label", list_id=lid, item_id=iid, page=page)),
+            _button("✏️ Имя в CRM", ContactItemCb(action="edit_crm", list_id=lid, item_id=iid, page=page)),
+        ],
+        [
+            _button("👤 Сменить роль", ContactItemCb(action="edit_role", list_id=lid, item_id=iid, page=page)),
+            _button("🆔 Telegram ID", ContactItemCb(action="edit_tg", list_id=lid, item_id=iid, page=page)),
+        ],
+        [_button("🗑 Удалить из списка", ContactItemCb(action="delete", list_id=lid, item_id=iid, page=page))],
+        [_button("◀ К списку", ContactListCb(action="view", list_id=lid, page=page))],
     )
 
 

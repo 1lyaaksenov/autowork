@@ -43,3 +43,16 @@ class Notes(StatesGroup):
     create_text = State()         # текст новой личной заметки
     create_global_text = State()  # текст общей заметки от админа для всех
     edit_text = State()           # новый текст при редактировании заметки
+
+class Contacts(StatesGroup):
+    create_list_name = State()  # название нового контакт-листа
+    create_list_kind = State()  # тип нового списка (ассистенты / тьюторы / общий)
+    rename_list = State()       # переименование списка
+    add_label = State()         # короткое имя контакта (как называет админ)
+    add_role = State()          # роль контакта (тьютор / ассистент)
+    add_crm_name = State()      # имя контакта в CRM («Фамилия Имя»)
+    add_tg = State()            # Telegram ID / пересланное сообщение / @username
+    edit_label = State()        # редактирование короткого имени
+    edit_crm_name = State()     # редактирование имени в CRM
+    edit_role = State()         # смена роли контакта
+    edit_tg = State()           # смена Telegram ID / @username

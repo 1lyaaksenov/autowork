@@ -18,7 +18,7 @@ BUSY_TEXT = "Сейчас идёт проведение урока. Законч
 
 @router.message(CommandStart())
 async def start(message: Message, state: FSMContext, user_id: int, user_role: str | None,
-                worker: BrowserWorker, lessons: LessonService):
+                is_admin: bool, worker: BrowserWorker, lessons: LessonService):
     await state.clear()
     if lessons.is_open(user_id):  # незаконченный урок пользователя: сбрасываем форму
         await worker.run(lessons.close, user_id)
@@ -28,7 +28,7 @@ async def start(message: Message, state: FSMContext, user_id: int, user_role: st
     if not has_user_cookies(user_id):
         await message.answer(f"Здравствуйте!\n\n{AUTH_REQUIRED_TEXT}", reply_markup=auth_menu())
         return
-    await message.answer("Здравствуйте! Выберите действие:", reply_markup=main_menu(user_role))
+    await message.answer("Здравствуйте! Выберите действие:", reply_markup=main_menu(user_role, is_admin))
 
 
 @router.message(Command("role"))
@@ -52,7 +52,7 @@ async def role_btn(callback: CallbackQuery, state: FSMContext, user_id: int, les
 
 @router.callback_query(Role.filter(F.value.in_(VALID_ROLES)))
 async def pick_role(callback: CallbackQuery, callback_data: Role, state: FSMContext,
-                    user_id: int, users_repo: UserRepository):
+                    user_id: int, is_admin: bool, users_repo: UserRepository):
     await callback.answer()
     await state.clear()
     role = callback_data.value
@@ -62,14 +62,14 @@ async def pick_role(callback: CallbackQuery, callback_data: Role, state: FSMCont
     if not has_user_cookies(user_id):
         await show(callback, f"Роль выбрана: {label}.\n\n{AUTH_REQUIRED_TEXT}", auth_menu())
         return
-    await show(callback, f"Роль выбрана: {label}.\nВыберите действие:", main_menu(role))
+    await show(callback, f"Роль выбрана: {label}.\nВыберите действие:", main_menu(role, is_admin))
 
 
 @router.callback_query(Menu.filter(F.action == "menu"))
-async def menu(callback: CallbackQuery, state: FSMContext, user_role: str | None):
+async def menu(callback: CallbackQuery, state: FSMContext, user_role: str | None, is_admin: bool):
     await callback.answer()
     await state.clear()
     if user_role is None:
         await show(callback, ROLE_PROMPT_TEXT, role_menu())
         return
-    await show(callback, "Выберите действие:", main_menu(user_role))
+    await show(callback, "Выберите действие:", main_menu(user_role, is_admin))

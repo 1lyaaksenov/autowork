@@ -6,6 +6,7 @@ from aiogram.exceptions import TelegramBadRequest
 from aiogram.types import CallbackQuery
 
 from app.bot.keyboards import auth_menu, main_menu
+from app.config import get_settings
 from app.crm.auth import LoginRequired
 from app.crm.browser import SessionExpired
 from app.services.browser_worker import BrowserWorker
@@ -44,5 +45,7 @@ async def load(callback: CallbackQuery, worker: BrowserWorker, func, *args, role
     except Exception:
         log.exception("Не удалось получить расписание")
         error = ERROR_TEXT
-    await show(callback, error, main_menu(role))
+    admin_id = get_settings().admin_id
+    is_admin = bool(admin_id and callback.from_user and callback.from_user.id == admin_id)
+    await show(callback, error, main_menu(role, is_admin))
     return None

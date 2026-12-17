@@ -10,7 +10,7 @@ from app.bot.handlers import build_router
 from app.bot.middlewares import AuthRequiredMiddleware, UserContextMiddleware
 from app.config import get_settings
 from app.crm.browser import CrmBrowser
-from app.db import AnnouncementRepository, Database, NotesRepository, UserRepository
+from app.db import AnnouncementRepository, ContactRepository, Database, NotesRepository, UserRepository
 from app.services.announce_service import AnnounceScheduler
 from app.services.browser_worker import BrowserWorker
 from app.services.lesson_service import LessonService
@@ -37,6 +37,7 @@ async def main() -> None:
     users_repo = UserRepository(db)
     announce_repo = AnnouncementRepository(db)
     notes_repo = NotesRepository(db)
+    contacts_repo = ContactRepository(db)
 
     worker = BrowserWorker()
     browser = CrmBrowser()
@@ -59,6 +60,7 @@ async def main() -> None:
         users_repo=users_repo,
         announce_store=announce_repo,
         notes_store=notes_repo,
+        contacts_repo=contacts_repo,
     )
     user_ctx = UserContextMiddleware(settings.admin_id, users_repo=users_repo)
     dispatcher.message.outer_middleware(user_ctx)
