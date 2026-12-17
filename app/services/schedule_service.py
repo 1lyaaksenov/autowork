@@ -5,7 +5,8 @@ from datetime import date, datetime, timedelta
 from app.config import get_settings
 from app.crm.browser import CrmBrowser
 from app.crm.calendar import WEEKDAYS, get_week, goto_date, is_empty_makeup, next_week, prev_week, week_dates
-from app.crm.teachers import get_teachers
+from app.crm.report import close_calendar_popover
+from app.crm.teachers import get_teachers, split_teachers
 
 TIMEZONE = get_settings().timezone
 SEARCH_WEEKS = 8  # на сколько недель вперёд искать занятия
@@ -62,28 +63,68 @@ def search_upcoming(driver, lessons):
     return None
 
 
-def fetch_next_lesson(browser: CrmBrowser, user_id: int) -> str:
+def _attach_teachers(driver, lessons: list[dict]) -> None:
+    """Читает преподавателей и ассистентов для каждого занятия недели."""
+    for lesson in lessons:
+        if is_empty_makeup(lesson):
+            continue
+        try:
+            close_calendar_popover(driver)
+            lesson["teachers"] = get_teachers(driver, lesson)
+        except Exception:
+            logging.warning(
+                "Не удалось получить преподавателей для %s %s",
+                lesson.get("date"),
+                lesson.get("time"),
+            )
+            lesson["teachers"] = []
+    close_calendar_popover(driver)
+
+
+def fetch_next_lesson(browser: CrmBrowser, user_id: int, role: str | None = None) -> str:
     driver, lessons = browser.open_calendar(user_id)
     found = search_upcoming(driver, lessons)
     if not found:
         return f"В ближайшие {SEARCH_WEEKS} недель занятий не найдено"
     lesson = found[2]
+    show_tutors = role != "tutor"
+    show_assistants = role != "assistant"
     try:
+        close_calendar_popover(driver)
         teachers = get_teachers(driver, lesson)
-        teachers_text = "\n".join(teachers) or "не указаны"
+        close_calendar_popover(driver)
+        tutors, assistants = split_teachers(teachers)
+        staff_lines = []
+        if show_tutors:
+            if tutors:
+                label = "Преподаватели" if len(tutors) > 1 else "Преподаватель"
+                staff_lines.append(f"{label}: {', '.join(tutors)}")
+            else:
+                staff_lines.append("Преподаватель: не указан")
+        if show_assistants:
+            if assistants:
+                label = "Ассистенты" if len(assistants) > 1 else "Ассистент"
+                staff_lines.append(f"{label}: {', '.join(assistants)}")
+            else:
+                staff_lines.append("Ассистент: не указан")
+        staff_text = "\n".join(staff_lines)
     except Exception:
         # расписание покажем, даже если окно с преподавателями не открылось
         logging.exception("Не удалось получить преподавателей")
-        teachers_text = "не удалось получить"
+        staff_text = (
+            "Ассистент: не удалось получить"
+            if role == "tutor"
+            else "Преподаватель: не удалось получить"
+        )
     day = date.fromisoformat(lesson["date"])
     return (
         f"Ближайший урок\n\n{WEEKDAYS[day.weekday()]}, {day:%d.%m}\n"
         f"{lesson['time']}  {lesson['subject']}: {lesson['group']}\n\n"
-        f"Преподаватели:\n{teachers_text}"
+        f"{staff_text}"
     )
 
 
-def fetch_week(browser: CrmBrowser, user_id: int, monday=None):
+def fetch_week(browser: CrmBrowser, user_id: int, monday=None, include_teachers: bool = False):
     """Неделя с указанной даты, а без неё - ближайшая с предстоящими занятиями.
 
     Возвращает (понедельник, список занятий).
@@ -92,6 +133,13 @@ def fetch_week(browser: CrmBrowser, user_id: int, monday=None):
     if monday is None:
         found = search_upcoming(driver, lessons)
         if found:
-            return found[0], found[1]
-        monday = monday_of(today())
-    return monday, go_to_week(driver, lessons, monday)
+            monday, lessons = found[0], found[1]
+        else:
+            monday = monday_of(today())
+            lessons = go_to_week(driver, lessons, monday)
+    else:
+        lessons = go_to_week(driver, lessons, monday)
+
+    if include_teachers:
+        _attach_teachers(driver, lessons)
+    return monday, lessons

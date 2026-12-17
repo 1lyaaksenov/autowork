@@ -8,6 +8,7 @@ from selenium.webdriver.common.by import By
 from selenium.webdriver.support.ui import WebDriverWait
 
 from app.crm.mouse import POLL, fast_click
+from app.crm.teachers import split_teachers
 
 # подходит любой номер после /teacher/ и как короткий, так и полный адрес
 LESSONS_LINK = (By.CSS_SELECTOR, 'a[href*="/teacher/"][href*="/calendar/index"]')
@@ -190,16 +191,41 @@ def is_empty_makeup(lesson):
     return lesson["subject"] == "Отработка" and bool(EMPTY_GROUP.search(lesson["group"]))
 
 
-def format_schedule(lessons):
+def format_schedule(lessons, role: str | None = None):
     lessons = [x for x in lessons if not is_empty_makeup(x)]
     if not lessons:
         return "На этой неделе занятий не найдено"
-    lines = []
-    current_date = None
+
+    show_tutors = role != "tutor"
+    show_assistants = role != "assistant"
+
+    by_day: dict[str, list[dict]] = {}
     for lesson in sorted(lessons, key=lambda x: (x["date"], x["time"].zfill(13))):
-        if lesson["date"] != current_date:
-            current_date = lesson["date"]
-            day = date.fromisoformat(current_date)
-            lines.append(f"\n{WEEKDAYS[day.weekday()]}, {day:%d.%m}")
-        lines.append(f"{lesson['time']}  {lesson['subject']}: {lesson['group']}")
+        by_day.setdefault(lesson["date"], []).append(lesson)
+
+    lines = []
+    for day_iso, day_lessons in by_day.items():
+        day = date.fromisoformat(day_iso)
+        lines.append(f"\n{WEEKDAYS[day.weekday()]}, {day:%d.%m}")
+
+        parsed_staff = [split_teachers(lesson.get("teachers") or []) for lesson in day_lessons]
+        tutor_sets = [frozenset(tutors) for tutors, _ in parsed_staff]
+        assistant_sets = [frozenset(assistants) for _, assistants in parsed_staff]
+
+        # Не выводим ни преподавателя, ни ассистента, если он повторяется на всех уроках дня
+        hide_tutors = len(day_lessons) > 1 and bool(tutor_sets[0]) and len(set(tutor_sets)) == 1
+        hide_assistants = len(day_lessons) > 1 and bool(assistant_sets[0]) and len(set(assistant_sets)) == 1
+
+        for lesson, (tutors, assistants) in zip(day_lessons, parsed_staff):
+            lines.append(f"{lesson['time']}  {lesson['subject']}: {lesson['group']}")
+            staff_parts = []
+            if show_tutors and tutors and not hide_tutors:
+                label = "Преподаватели" if len(tutors) > 1 else "Преподаватель"
+                staff_parts.append(f"{label}: {', '.join(tutors)}")
+            if show_assistants and assistants and not hide_assistants:
+                label = "Ассистенты" if len(assistants) > 1 else "Ассистент"
+                staff_parts.append(f"{label}: {', '.join(assistants)}")
+            if staff_parts:
+                lines.append("  " + " | ".join(staff_parts))
+
     return "\n".join(lines).strip()

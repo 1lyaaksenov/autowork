@@ -1,8 +1,15 @@
 """Преподаватели занятия из всплывающего окна в календаре (мгновенный JS-клик без мыши)."""
+import re
+
 from selenium.common.exceptions import TimeoutException
 from selenium.webdriver.support.ui import WebDriverWait
 
 from app.crm.mouse import POLL
+
+TUTOR_PREFIX_RE = re.compile(r"^(?:[тТ]ьютор[\s:.-]+|[тТ]\.\s*|[тТ]\s+|[тТ]-(?=\S)|т(?=[А-ЯЁA-Z]))")
+ASSISTANT_PREFIX_RE = re.compile(
+    r"^(?:[аА]ссистент[\s:.-]+|[аАaA]\.\s*|[аАaA]\s+|[аАaA]-(?=\S)|а(?=[А-ЯЁA-Z]))"
+)
 
 FIND_EVENT_JS = """
 const [key, group] = arguments;
@@ -40,7 +47,10 @@ const parsed = [...document.querySelectorAll('.popover')]
             const value = dl.querySelector('dd');
             if (name && value) fields[clean(name.textContent)] = value.textContent;
         });
-        const teachers = (fields['Педагог(и)'] || '').split(/\\n|\\s{2,}/).map(clean).filter(Boolean);
+        const teachers = (fields['Педагог(и)'] || '')
+            .split(/\\n|\\s{2,}|,|;/)
+            .map(clean)
+            .filter(Boolean);
         return {time: noZero(clean(fields['Время'] || '')), teachers};
     });
 
@@ -48,6 +58,34 @@ const exact = parsed.find(p => p.time.startsWith(wanted));
 if (exact) return exact.teachers;
 return parsed.length === 1 ? parsed[0].teachers : null;
 """
+
+
+def _short_name(full_name: str) -> str:
+    """Оставляет фамилию и имя (первые два слова), убирая отчество."""
+    return " ".join(full_name.split()[:2])
+
+
+def split_teachers(teachers: list[str]) -> tuple[list[str], list[str]]:
+    """Делит список из поля «Педагог(и)» на (преподаватели, ассистенты) без префиксов и отчеств."""
+    tutors: list[str] = []
+    assistants: list[str] = []
+    for raw in teachers:
+        cleaned = " ".join((raw or "").split())
+        if not cleaned:
+            continue
+        if ASSISTANT_PREFIX_RE.match(cleaned):
+            name = _short_name(ASSISTANT_PREFIX_RE.sub("", cleaned, count=1).strip())
+            if name and name not in assistants:
+                assistants.append(name)
+        elif TUTOR_PREFIX_RE.match(cleaned):
+            name = _short_name(TUTOR_PREFIX_RE.sub("", cleaned, count=1).strip())
+            if name and name not in tutors:
+                tutors.append(name)
+        else:
+            name = _short_name(cleaned)
+            if name and name not in tutors:
+                tutors.append(name)
+    return tutors, assistants
 
 
 def find_event(driver, lesson):
